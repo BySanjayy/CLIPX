@@ -6,10 +6,10 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-27 (Session 2, end of Phase 1 work) |
+| Last updated | 2026-11-27 (Session 3, Phase 1 closure review) |
 | Last approved phase | Phase 1 approved 2026-11-27 (`APPROVE PHASE 1`) |
-| Current phase | **Phase 1: work complete, awaiting user review and approval** |
-| Phase status | Foundation built and tested. Some Phase 1 requirements are partial or deferred (see FEATURE_MATRIX). |
+| Current phase | **Phase 1: closure review done; awaiting user decisions (PHASE2_READINESS.md)** |
+| Phase status | Foundation built, re-verified, 17 defects fixed with tests. Partial/deferred items classified A-D in PHASE2_READINESS.md §5. |
 | Next phase approved? | **No.** Phase 2 must not start without explicit approval. |
 | Git | Branch `feat/clipx-foundation` (from `main` d5ef529). Latest checkpoint: see `git log -1`. Not merged to `main`. No remote. |
 | Uncommitted changes | None after the final Phase 1 commit |
@@ -19,25 +19,23 @@
 | Phase | Scope | Status | Approved? |
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
-| 1 | Foundation, architecture, design system, core infrastructure | WORK COMPLETE — AWAITING REVIEW | Yes (2026-11-27) |
+| 1 | Foundation, architecture, design system, core infrastructure | CLOSURE REVIEW DONE — AWAITING DECISIONS | Yes (2026-11-27) |
 | 2 | Core marketplace and user workflows | NOT_STARTED | No |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-27, recorded from actual runs)
+## Latest test results (2026-11-27, Session 3 closure review, recorded from actual runs)
 
 | Suite | Command | Result |
 |---|---|---|
-| Lint + typecheck + unit/integration tests + builds (all workspaces) | `pnpm turbo run lint typecheck test build` | **43/43 tasks passed** |
-| utilities / config / contracts / auth unit | `vitest run` per package | 22 + 5 + 9 + 8 = **44 passed** |
-| database integration (real PostgreSQL 17, embedded) | `pnpm --filter @clipx/database test` | **8 passed** |
-| API integration (supertest + real PostgreSQL) | `pnpm --filter @clipx/api test` | **19 passed** |
-| worker integration | `pnpm --filter @clipx/worker test` | **6 passed** |
-| E2E (Playwright chromium, prod builds, 9 viewports, axe WCAG 2.1 AA, signup→verify→login→logout) | `pnpm test:e2e` | **19 passed** |
+| Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** |
+| Unit + integration | per package via turbo | **109 passed** (utilities 22, contracts 10, config 8, auth 8, ui 1, web 11, database 8, worker 8, api 33) |
+| E2E (fresh servers; 9 viewports; axe WCAG 2.2 AA rules; signup, reset, password change, invitation flows) | `pnpm test:e2e` | **22 passed**, two consecutive runs |
 | Formatting | `pnpm format:check` | pass |
-| Not run | docker-compose (no Docker), GitHub Actions (no remote), `pnpm audit` | — |
+| Dependency audit | `pnpm audit` | **1 high**: `effect` via Prisma CLI (G-13) |
+| Not run | docker-compose, GitHub Actions, real SMTP, Redis, load, manual screen reader | — |
 
-Total automated tests: **96 passing, 0 failing.**
+Total automated tests: **131 passing, 0 failing.** (Phase 1 report figure of 96 was re-run and confirmed before changes.)
 
 ## Session log
 
@@ -58,23 +56,27 @@ User approved Phase 1; answered: clear npm cache + Temp (D-018), portable Postgr
 4. Commits in order: `993c7fd` root + shared packages · `4dcfacb` database · `d3a378c` API · `6e11d3c`/`4584614` worker · `b7be957` web + UI · `afe5274` planning docs · `4495c8c` CI/README/format · final docs commit.
 5. Bugs found and fixed during testing: rate-limit IPv6 key bypass (ERR_ERL_KEY_GEN_IPV6), destructive button contrast 3.76:1 on dark, inline links not underlined (axe link-in-text-block), server→client icon serialization crash in shells, tsup bundling native argon2, worker build flags, Vitest collecting Playwright specs.
 
+### Session 3 — 2026-11-27 (Phase 1 closure review; no Phase 2 work)
+1. Recovered state: clean tree, `feat/clipx-foundation` 10 ahead of `main` (`d5ef529`), hashes unchanged.
+2. Re-ran everything uncached: Phase 1 figures confirmed (43/43, 77 + 19 tests). First `pnpm audit`: 1 high.
+3. Live probes found: client IP spoofable / collapsed behind the Next proxy (G-01); 500s on malformed ids and long X-Forwarded-For.
+4. Independent code review (separate agent, 18 findings) + matrix audit (11 mismatches M-1..M-11).
+5. Fixed with tests (F-1..F-17): logout after access expiry, open redirect, owner-removal race, token leakage in logs and outbox, config fail-open, rate-limit key normalisation, reset-link reuse, javascript: URLs, malformed-input 500s, worker lease safety, WCAG 2.5.3, hex tokens; built password-change UI and `/creator/settings/security`; added e2e for reset, change, invitation.
+6. OPENAPI.yaml aligned to code (YAML valid, 467 refs resolve). Phase 2 scope proposal written (`PHASE2_SCOPE_PROPOSAL.md`).
+7. Matrix re-checked: overclaimed rows downgraded (REQ-05.04, 08.01, 31.09), newly verified rows upgraded.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Phase 1 decisions awaiting approval: D-019 (auth parameters), D-020 (Storybook), D-021 (Testcontainers substitute), dark-theme values, error-code additions | User |
+| B-7 | Decisions awaiting approval: D-019 (incl. new rate-limit/lockout proposal), D-020, D-021, dark theme, Phase 2 "before" decisions, branch strategy — see PHASE2_READINESS.md §5-§8 | User |
 | B-8 | No Docker / Redis on dev machine; disk ~4.7 GB free | User (BIOS virtualization + Docker Desktop, or free disk) |
 | B-9 | No git remote, so CI never ran | User (create remote when ready) |
 
 ## Known defects / limitations
-- Rate limiting is in-memory (single API instance only).
-- Terms acceptance validated at signup but not persisted (no `legal_acceptances` table yet).
-- Outbox rows holding one-time tokens are not cleaned up yet (retention decision needed).
-- Password-change, invite and reset **UI** flows lack e2e tests (their API flows are integration-tested).
-- CSP allows `'unsafe-inline'` scripts (Next.js bootstrap); nonce-based CSP planned for Phase 4.
-- Docker image tags in `docker-compose.yml` were not pulled/verified.
+See `docs/PHASE2_READINESS.md` §5 (G-01..G-25, classified A-D). Most important open items: client-IP derivation behind the proxy (G-01), in-memory rate limits (G-02), CSP `'unsafe-inline'` (G-03), outbox retention schedule (G-04), terms acceptance not persisted (G-05), refresh-reuse grace (G-06), lockout DoS (G-07), invite abuse caps (G-08), audit high in Prisma tooling (G-13).
 
 ## Exact next action
-Wait for the user's answer to the Phase 1 approval question. Do not start Phase 2. If approved: resolve B-7 decisions first, then create `feat/clipx-marketplace` per EP §6.
+Wait for the user's decisions on PHASE2_READINESS.md §6-§8 and explicit approval. Do not start Phase 2, write Phase 2 code, or merge branches before that.

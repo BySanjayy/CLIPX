@@ -149,3 +149,8 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 - **Date:** 2026-11-27 - **Status:** PROPOSED (needs user sign-off)
 - **Context:** MS 47 names Testcontainers; it needs Docker, which this machine cannot run.
 - **Decision:** Integration tests start a throwaway real PostgreSQL 17 via `embedded-postgres` (`@clipx/database/testing`), or use `TEST_DATABASE_URL` (CI Postgres service). Same real-database guarantee, no Docker.
+
+## Closure review note (2026-11-27)
+- D-019, D-020, D-021 and the dark-theme values remain **PROPOSED**. Analysis, risks and recommendations: `docs/PHASE2_READINESS.md` section 6. D-019 recommendation changes the rate-limit keys/values and the lockout model before Phase 2 (G-01, G-07); those values need user approval.
+- Branch strategy for Phase 2 is a proposal in `docs/PHASE2_READINESS.md` section 8; no merge has been made.
+

@@ -1,17 +1,38 @@
 openapi: 3.1.0
 info:
   title: CLIPX API
-  version: 0.1.0-planning
+  version: 0.1.0-phase1
   summary: Creator rewards marketplace API (India-first, INR).
   description: |
-    Phase 1 planning contract. NOTHING IS IMPLEMENTED.
-    Source of truth is docs/MASTER_SPECIFICATION.md (MS). Conventions are in docs/API_DESIGN.md.
+    Phase 1 contract. Phase 1 operations with `x-clipx-status: specified` describe the code in apps/api
+    as implemented (the code is authoritative where this document and the code disagree, D-019), except
+    operations marked `x-clipx-implemented: false`, which are designed but not built yet (requests to them
+    currently get 404 NOT_FOUND, or 401 AUTH_REQUIRED first under /organizations).
+    Product source of truth is docs/MASTER_SPECIFICATION.md (MS). Conventions are in docs/API_DESIGN.md.
 
     * Phase 1 operations carry `x-clipx-status: specified` and full schemas.
     * Phase 1 operations whose design depends on an open decision carry `x-clipx-status: planned`.
     * Later-phase operations carry `x-clipx-phase: N` and `x-clipx-status: planned` and intentionally
       have no detailed schemas (to be specified in their phase).
-    * Items marked [P] in descriptions are proposals where the spec is silent (decision needed).
+    * Items marked [P] in descriptions are proposals where the spec is silent (decision needed). Values the
+      code implements as defaults that still await approval are marked "default, PROPOSED in D-019".
+
+    Cross-cutting behaviour of every /api/v1 route except /health/*:
+    * CSRF double-submit (default, PROPOSED in D-019): every POST, PATCH and DELETE must send `X-CSRF-Token`
+      equal to the `clipx_csrf` cookie, including unauthenticated calls such as register and login. The only
+      exemption is a request that carries no `clipx_*` auth cookie and authenticates with
+      `Authorization: Bearer`. Missing or mismatched token: 403 CSRF_INVALID. A request without a
+      `clipx_csrf` cookie gets one minted in the response (an unsafe request is still rejected), so browsers
+      call GET /auth/csrf first.
+    * Authentication: the `clipx_at` cookie, else a Bearer access token (if the cookie is present it wins).
+      Invalid, expired or revoked tokens are treated as anonymous, so protected routes return
+      401 AUTH_REQUIRED. A valid token of a user whose status is not `active` gets 403 ACCOUNT_SUSPENDED on any route.
+    * Every response carries `X-Request-Id` (an inbound value matching ^[A-Za-z0-9_-]{8,64}$ is echoed,
+      otherwise a new `req_<24 hex>` id is minted); the same value is in meta.requestId / error.requestId.
+    * Request bodies are JSON, at most 100 kB; malformed or oversized bodies return 400 VALIDATION_FAILED.
+      Validation errors carry details.fields = {"<field path>": "<message>"}. Request schemas with
+      `additionalProperties: false` reject unknown keys (400); the others silently drop unknown keys.
+    * Unknown routes: 404 NOT_FOUND. Unexpected failures: 500 INTERNAL_ERROR (no stack traces).
 
     Money: integer paise serialized as decimal strings (D-012). Envelopes: MS §30.
     Errors: MS §30, §39. Idempotency: MS §37, §39. Auth: MS §11, §31.
@@ -42,12 +63,10 @@ security:
 paths:
   # ---------------------------------------------------------------- Health (Phase 1)
   /health/live:
-    servers:
-      - url: /
-        description: "[P] Mounted at root, outside the version prefix (decision needed)"
     get:
       operationId: healthLive
       summary: Liveness probe
+      description: Served at /api/v1/health/live. Runs before the CSRF and authentication middleware and is not request-logged.
       tags: [Health]
       security: []
       x-clipx-phase: 1
@@ -57,54 +76,118 @@ paths:
           description: Process is alive.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/HealthStatus"}
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status]
+                        properties:
+                          status: {type: string, const: ok}
   /health/ready:
-    servers:
-      - url: /
-        description: "[P] Mounted at root, outside the version prefix (decision needed)"
     get:
       operationId: healthReady
       summary: Readiness probe
-      description: Public response is minimal. Detailed internal health is protected (MS §50).
+      description: |
+        Served at /api/v1/health/ready. Checks the database only (SELECT 1); Redis is not checked in Phase 1.
+        Public and minimal (MS §50). Runs before the CSRF and authentication middleware.
       tags: [Health]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
       responses:
         "200":
-          description: Dependencies (database, Redis) reachable.
+          description: Database reachable.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/HealthStatus"}
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/HealthStatus"}
         "503":
-          description: Not ready.
+          description: |
+            Database unreachable. Error envelope with code SERVICE_UNAVAILABLE, message "Database unavailable"
+            and details {"checks": {"database": "fail"}}. No Retry-After header.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/HealthStatus"}
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
 
   # ---------------------------------------------------------------- Auth (Phase 1)
+  /auth/csrf:
+    get:
+      operationId: authCsrf
+      summary: Get the CSRF double-submit token
+      description: |
+        Returns the value of the `clipx_csrf` cookie. If the request had no `clipx_csrf` cookie, a new token
+        is minted and set in this same response. Send the value back as `X-CSRF-Token` on every POST, PATCH
+        and DELETE (double-submit, default, PROPOSED in D-019).
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: CSRF token.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetCsrfCookie"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [csrfToken]
+                        properties:
+                          csrfToken: {type: string, description: "Equal to the clipx_csrf cookie (server-minted tokens are 32 base64url characters)."}
   /auth/register:
     post:
       operationId: authRegister
       summary: Register with email and password
       description: |
-        Fields from MS §12 Step 1 (name, email, country, optional phone, acceptance of terms).
-        [P] Always returns 202 with a generic body to reduce account enumeration (MS §31); an email
-        is sent either to verify the new account or to notify the existing owner. Rate-limited.
+        Always returns 202 with the same body whether or not the email is already registered (MS §31
+        anti-enumeration); an existing account owner is sent a notice email instead. intent=creator (default)
+        grants the `creator` platform role. intent=brand or agency also creates the first organization with
+        the user as owner and makes it the active workspace; organizationName is then required (else 400
+        VALIDATION_FAILED, details.fields.organizationName, checked before the email lookup). No session is
+        created: the user logs in separately. A verification email (token valid 24 h, default, PROPOSED in
+        D-019) is queued. Rate limit: 20 per hour per IP (default, PROPOSED in D-019).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/RequestIdHeader"
+        - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: "#/components/schemas/RegisterRequest"}
       responses:
-        "202": {$ref: "#/components/responses/GenericAccepted"}
+        "202":
+          description: Accepted. Identical whether or not the email is already registered.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, message]
+                        properties:
+                          status: {type: string, const: verification_email_sent}
+                          message: {type: string, const: "If this email can be used, we have sent a verification link."}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
         "500": {$ref: "#/components/responses/InternalError"}
   /auth/login:
@@ -112,13 +195,19 @@ paths:
       operationId: authLogin
       summary: Log in with email and password
       description: |
-        Sets HttpOnly Secure SameSite access and refresh cookies (MS §11). Generic INVALID_CREDENTIALS
-        error for any credential failure (MS §31). If 2FA is enabled, returns twoFactorRequired=true and
-        no full session until /auth/2fa/verify succeeds [P]. Rate-limited (MS §31).
+        Creates a session and sets the `clipx_at` and `clipx_rt` cookies; no token is returned in the body.
+        Every credential failure (unknown email, wrong password, locked account) returns the same
+        401 INVALID_CREDENTIALS (MS §31). 10 consecutive failures lock login for 15 minutes (default,
+        PROPOSED in D-019). A correct password for an account whose status is not `active` returns
+        403 ACCOUNT_SUSPENDED. Login is allowed before email verification. twoFactorRequired is always
+        false (2FA is gated, see /auth/2fa/*). Rate limit: 20 per 15 minutes per IP + email (default,
+        PROPOSED in D-019).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
         required: true
         content:
@@ -126,7 +215,7 @@ paths:
             schema: {$ref: "#/components/schemas/LoginRequest"}
       responses:
         "200":
-          description: Logged in (cookies set) or 2FA challenge required.
+          description: Logged in (cookies set).
           headers:
             Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
           content:
@@ -140,35 +229,54 @@ paths:
     post:
       operationId: authLogout
       summary: Revoke the current session
+      description: |
+        Idempotent: always 204 and always clears the auth cookies. Revokes the session of a valid access
+        token, or, when the access token is missing or expired, the live session behind the clipx_rt cookie
+        (its path covers /api/v1/auth). With neither, nothing is revoked and the response is still 204.
       tags: [Auth]
+      security: [{}, {cookieAuth: []}, {bearerAuth: []}, {refreshCookie: []}]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
         "204": {$ref: "#/components/responses/NoContentClearsCookies"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
   /auth/logout-all:
     post:
       operationId: authLogoutAll
       summary: Revoke all sessions of the current user
+      description: |
+        Revokes every active session of the caller, including the current one. The caller is identified by
+        a valid access token or, failing that, by the live session behind the clipx_rt cookie; with neither,
+        401 AUTH_REQUIRED. The auth cookies are cleared in both cases.
       tags: [Auth]
+      security: [{cookieAuth: []}, {bearerAuth: []}, {refreshCookie: []}]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
         "204": {$ref: "#/components/responses/NoContentClearsCookies"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
+        "401":
+          description: AUTH_REQUIRED (no valid access token and no live refresh session). Auth cookies are still cleared.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
         "403": {$ref: "#/components/responses/Forbidden"}
   /auth/refresh:
     post:
       operationId: authRefresh
       summary: Rotate refresh token and issue a new access token
       description: |
-        Refresh token is single-use and rotated on every call. Presenting an already-rotated token
-        revokes the whole session family (MS §31) and returns 401 SESSION_REVOKED [P].
+        Rotates the single-use `clipx_rt` refresh token and issues a new `clipx_at` (the refresh cookie is
+        only sent to /api/v1/auth paths). A missing, unknown, expired or revoked refresh token returns
+        401 AUTH_REQUIRED. Presenting an already-rotated token revokes the whole session (MS §31) and also
+        returns 401 AUTH_REQUIRED; there is no separate session-revoked code. A user whose status is not
+        `active` gets 403 ACCOUNT_SUSPENDED. When a refresh cookie was presented, every failure also clears
+        the auth cookies. Not rate-limited.
       tags: [Auth]
       security:
         - refreshCookie: []
@@ -178,7 +286,7 @@ paths:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
         "200":
-          description: Tokens rotated.
+          description: Tokens rotated (cookies set).
           headers:
             Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
           content:
@@ -188,41 +296,61 @@ paths:
                   - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
-                      data: {$ref: "#/components/schemas/SessionTokensInfo"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "429": {$ref: "#/components/responses/TooManyRequests"}
+                      data: {$ref: "#/components/schemas/SessionRef"}
+        "401":
+          description: AUTH_REQUIRED (missing, invalid, expired, revoked or reused refresh token). Auth cookies cleared when a refresh cookie was presented.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /auth/email/verification/request:
     post:
       operationId: authEmailVerificationRequest
       summary: Send (or resend) an email verification link
-      description: Authenticated users need no body; unauthenticated callers supply email [P]. Generic 202. Rate-limited.
+      description: |
+        Requires a signed-in user; there is no request body. Queues a new verification email (token valid
+        24 h, default, PROPOSED in D-019) unless the email is already verified, in which case nothing is sent
+        and the response is the same 202. Rate limit: 10 per hour per IP, shared with
+        /auth/email/verification/confirm and counted before authentication (default, PROPOSED in D-019).
       tags: [Auth]
-      security: [{}, {cookieAuth: []}, {bearerAuth: []}]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                email: {$ref: "#/components/schemas/Email"}
       responses:
-        "202": {$ref: "#/components/responses/GenericAccepted"}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "202":
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status]
+                        properties:
+                          status: {type: string, const: verification_email_sent}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/email/verification/confirm:
     post:
       operationId: authEmailVerificationConfirm
       summary: Confirm email ownership with a single-use token
+      description: |
+        Public. An unknown, used or expired token, or one issued for an email the account no longer has,
+        returns 400 INVALID_TOKEN. Rate limit: 10 per hour per IP, shared with
+        /auth/email/verification/request (default, PROPOSED in D-019).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
         required: true
         content:
@@ -244,12 +372,13 @@ paths:
                         properties:
                           emailVerified: {type: boolean, const: true}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/phone/otp/request:
     post:
       operationId: authPhoneOtpRequest
       summary: Request phone OTP
-      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03). Schema pending provider decision.
+      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03). Schema pending provider decision. The code currently answers 403 FEATURE_DISABLED (after the CSRF check).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: planned
@@ -258,7 +387,7 @@ paths:
     post:
       operationId: authPhoneOtpVerify
       summary: Verify phone OTP
-      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03).
+      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03). The code currently answers 403 FEATURE_DISABLED (after the CSRF check).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: planned
@@ -267,54 +396,99 @@ paths:
     post:
       operationId: authPasswordForgot
       summary: Start password reset
-      description: Always 202 with a generic body (MS §31 anti-enumeration). Rate-limited.
+      description: |
+        Always 202 with the same body (MS §31 anti-enumeration); a reset email (token valid 1 h, default,
+        PROPOSED in D-019) is queued only for an existing account whose status is `active`. Rate limit:
+        5 per hour per IP + email, shared limiter with /auth/password/reset (default, PROPOSED in D-019).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: false
               required: [email]
               properties:
                 email: {$ref: "#/components/schemas/Email"}
       responses:
-        "202": {$ref: "#/components/responses/GenericAccepted"}
+        "202":
+          description: Accepted. Identical whether or not the account exists.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, message]
+                        properties:
+                          status: {type: string, const: reset_email_sent}
+                          message: {type: string, const: "If an account exists for this email, we have sent a reset link."}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/password/reset:
     post:
       operationId: authPasswordReset
       summary: Reset password with a single-use token
-      description: "[P] Successful reset revokes all existing sessions of the user."
+      description: |
+        Public. Sets the new password, consumes this and every other outstanding reset token of the user,
+        clears any login lockout, revokes all of the user's sessions (D-019, PROPOSED), queues a
+        password-changed notice and clears the auth cookies on this response. An unknown, used or expired
+        token returns 400 INVALID_TOKEN. Rate limit: 5 per hour per IP, shared limiter with
+        /auth/password/forgot (default, PROPOSED in D-019).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: false
-              required: [token, newPassword]
+              required: [token, password]
               properties:
-                token: {type: string, minLength: 16, maxLength: 512}
-                newPassword: {$ref: "#/components/schemas/Password"}
+                token: {type: string, minLength: 20, maxLength: 200}
+                password: {$ref: "#/components/schemas/Password"}
       responses:
-        "204": {description: Password reset.}
+        "200":
+          description: Password reset; all sessions revoked and auth cookies cleared.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [passwordReset]
+                        properties:
+                          passwordReset: {type: boolean, const: true}
         "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/password/change:
     post:
       operationId: authPasswordChange
       summary: Change password (current password required)
-      description: "[P] Revokes all other sessions of the user."
+      description: |
+        Revokes all other sessions of the user (the current one stays signed in), consumes outstanding
+        reset tokens and queues a password-changed notice. A wrong current password returns
+        401 INVALID_CREDENTIALS ("The current password is incorrect."). Rate limit: shares the login
+        limiter (20 per 15 minutes per IP), counted before authentication (default, PROPOSED in D-019).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -326,13 +500,25 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: false
               required: [currentPassword, newPassword]
               properties:
                 currentPassword: {type: string, minLength: 1, maxLength: 128}
                 newPassword: {$ref: "#/components/schemas/Password"}
       responses:
-        "204": {description: Password changed.}
+        "200":
+          description: Password changed.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [passwordChanged]
+                        properties:
+                          passwordChanged: {type: boolean, const: true}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -341,7 +527,11 @@ paths:
     get:
       operationId: authGoogleStart
       summary: Begin Google sign-in
-      description: Redirects to Google with a validated state parameter and PKCE (MS §18 pattern, MS §45 OAuth callback attacks).
+      description: |
+        Gated: the code currently answers every request with 403 FEATURE_DISABLED
+        (details.feature = "Google sign-in") until provider credentials exist (MS §11).
+        Target design once enabled (not implemented): 302 redirect to Google with a validated state
+        parameter and PKCE (MS §18 pattern, MS §45 OAuth callback attacks).
       tags: [Auth]
       security: []
       x-clipx-phase: 1
@@ -350,35 +540,34 @@ paths:
         - name: returnTo
           in: query
           required: false
-          description: Relative in-app path only (open-redirect protection, MS §45).
+          description: Target design (currently ignored). Relative in-app path only (open-redirect protection, MS §45).
           schema: {type: string, pattern: "^/[^/\\\\].*$", maxLength: 512}
       responses:
-        "302": {description: Redirect to Google authorization endpoint.}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /auth/google/callback:
     get:
       operationId: authGoogleCallback
       summary: Google OAuth callback
-      description: Validates single-use state, exchanges code with PKCE verifier, links or creates the account, sets cookies, redirects to the app.
+      description: |
+        Gated: the code currently answers every request with 403 FEATURE_DISABLED
+        (details.feature = "Google sign-in"). Target design once enabled (not implemented): validate the
+        single-use state, exchange the code with the PKCE verifier, link or create the account, set the
+        auth cookies and 302 redirect into the app.
       tags: [Auth]
       security: []
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
-        - {name: code, in: query, required: false, schema: {type: string, maxLength: 2048}}
-        - {name: state, in: query, required: true, schema: {type: string, maxLength: 512}}
-        - {name: error, in: query, required: false, schema: {type: string, maxLength: 256}}
+        - {name: code, in: query, required: false, description: Target design (currently ignored)., schema: {type: string, maxLength: 2048}}
+        - {name: state, in: query, required: false, description: Target design (currently ignored; will be required)., schema: {type: string, maxLength: 512}}
+        - {name: error, in: query, required: false, description: Target design (currently ignored)., schema: {type: string, maxLength: 256}}
       responses:
-        "302":
-          description: Redirect into the app (cookies set on success).
-          headers:
-            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /auth/2fa/setup:
     post:
       operationId: auth2faSetup
       summary: Begin two-factor enrolment
-      description: Schema pending 2FA method decision (TOTP proposed). Mandatory for privileged administrators (MS §11).
+      description: Schema pending 2FA method decision (TOTP proposed). Mandatory for privileged administrators (MS §11). The code currently answers 403 FEATURE_DISABLED (after the CSRF check).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: planned
@@ -386,6 +575,7 @@ paths:
     post:
       operationId: auth2faVerify
       summary: Verify a two-factor code (enrolment or login challenge)
+      description: The code currently answers 403 FEATURE_DISABLED (after the CSRF check).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: planned
@@ -393,6 +583,7 @@ paths:
     post:
       operationId: auth2faDisable
       summary: Disable two-factor authentication (re-authentication required)
+      description: The code currently answers 403 FEATURE_DISABLED (after the CSRF check).
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: planned
@@ -400,6 +591,9 @@ paths:
     get:
       operationId: authSessionsList
       summary: List the current user's sessions and devices
+      description: |
+        Active sessions only (not revoked, not expired), most recently used first, at most 50. No pagination.
+        ipAddress is the client address as seen by the API.
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -415,6 +609,7 @@ paths:
                     properties:
                       data:
                         type: array
+                        maxItems: 50
                         items: {$ref: "#/components/schemas/Session"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /auth/sessions/{sessionId}:
@@ -423,13 +618,19 @@ paths:
     delete:
       operationId: authSessionsRevoke
       summary: Revoke one of the current user's sessions
+      description: |
+        Unknown ids, malformed (non-UUID) ids, already revoked sessions and other users' sessions all return
+        the same 404 NOT_FOUND (no IDOR leak). Revoking the current session also clears the auth cookies.
       tags: [Auth]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
-        "204": {description: Session revoked.}
+        "204":
+          description: Session revoked. Auth cookies cleared if it was the current session.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -452,12 +653,14 @@ paths:
                   - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
-                      data: {$ref: "#/components/schemas/User"}
+                      data: {$ref: "#/components/schemas/Me"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     patch:
       operationId: meUpdate
       summary: Update the current user's basic profile
-      description: Email and phone changes are not accepted here (they require verification flows) [P].
+      description: |
+        Only displayName and themePreference can be changed; any other key (for example email) is rejected
+        with 400 VALIDATION_FAILED. An empty object is accepted and changes nothing visible. Audited.
       tags: [Me]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -478,14 +681,17 @@ paths:
                   - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
-                      data: {$ref: "#/components/schemas/User"}
+                      data: {$ref: "#/components/schemas/Me"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /me/permissions:
     get:
       operationId: mePermissions
-      summary: Effective roles and permissions in the active workspace
-      description: For UI gating only; the backend enforces permissions independently (MS §11).
+      summary: Effective permissions (platform and active organization)
+      description: |
+        For UI gating only; the backend re-checks every request (MS §11). `organization` is null when there
+        is no active organization or the caller is no longer a member of it.
       tags: [Me]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -505,6 +711,10 @@ paths:
     get:
       operationId: meWorkspaces
       summary: List workspaces the current user can switch to
+      description: |
+        The creator workspace first (only if the caller has the `creator` platform role), then every active
+        organization the caller belongs to, oldest membership first. Suspended organizations are omitted.
+        No pagination.
       tags: [Me]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -526,7 +736,11 @@ paths:
     post:
       operationId: meWorkspacesSwitch
       summary: Switch the active workspace
-      description: Membership is re-validated server-side; path org IDs remain authoritative for authorization [P].
+      description: |
+        organizationId selects an organization workspace; null selects the creator workspace. Membership is
+        re-validated: not a member or organization not active returns 403 ORGANIZATION_ACCESS_DENIED; null
+        without the `creator` platform role returns 403 PERMISSION_DENIED. The active workspace is a
+        preference only; organization routes authorize by the organization id in the path.
       tags: [Me]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -538,13 +752,15 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: false
-              required: [workspaceId]
+              required: [organizationId]
               properties:
-                workspaceId: {$ref: "#/components/schemas/Id"}
+                organizationId:
+                  oneOf:
+                    - $ref: "#/components/schemas/Id"
+                    - type: "null"
       responses:
         "200":
-          description: Active workspace.
+          description: Active workspace switched.
           content:
             application/json:
               schema:
@@ -552,7 +768,8 @@ paths:
                   - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
-                      data: {$ref: "#/components/schemas/Workspace"}
+                      data: {$ref: "#/components/schemas/ActiveWorkspace"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
 
@@ -561,12 +778,19 @@ paths:
     post:
       operationId: organizationsCreate
       summary: Create an organization (caller becomes owner)
+      description: |
+        Requires a verified email (403 EMAIL_NOT_VERIFIED, D-019 PROPOSED). The caller becomes brand_owner or
+        agency_owner according to type; a unique slug is derived from the name (409 CONFLICT if none can be
+        generated). The active workspace is not changed.
+        Idempotency-Key is required: missing or malformed returns 400 VALIDATION_FAILED. A replay with the
+        same key and body returns the stored 201 data with header `Idempotent-Replayed: true`; the same key
+        with a different body returns 409 IDEMPOTENCY_CONFLICT. The body is validated before the key is looked up.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
-        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+        - $ref: "#/components/parameters/IdempotencyKeyRequired"
       requestBody:
         required: true
         content:
@@ -574,7 +798,9 @@ paths:
             schema: {$ref: "#/components/schemas/CreateOrganizationRequest"}
       responses:
         "201":
-          description: Created.
+          description: Created (or replayed).
+          headers:
+            Idempotent-Replayed: {$ref: "#/components/headers/IdempotentReplayed"}
           content:
             application/json:
               schema:
@@ -590,12 +816,15 @@ paths:
     get:
       operationId: organizationsList
       summary: List organizations the caller belongs to
+      description: |
+        Every organization the caller is a member of, including suspended ones, ordered by membership id.
+        Pass meta.pagination.nextCursor back as `cursor` for the next page; nextCursor is null on the last page.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
       parameters:
         - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/OrganizationsCursor"
       responses:
         "200":
           description: Organizations.
@@ -609,6 +838,7 @@ paths:
                       data:
                         type: array
                         items: {$ref: "#/components/schemas/Organization"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /organizations/{id}:
     parameters:
@@ -616,10 +846,14 @@ paths:
     get:
       operationId: organizationsGet
       summary: Get an organization
-      description: 404 if the caller is not a member (tenant isolation, MS §34) [P].
+      description: |
+        Any member (every organization role has org:read), also while the organization is suspended.
+        Non-members and unknown ids get 404 NOT_FOUND, never 403 (tenant isolation, MS §34; default,
+        PROPOSED in D-019). A malformed (non-UUID) id returns 400 VALIDATION_FAILED.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-permission: org:read
       responses:
         "200":
           description: Organization.
@@ -631,17 +865,26 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/Organization"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
     patch:
       operationId: organizationsUpdate
       summary: Update an organization
+      description: |
+        Optimistic concurrency: the required If-Match header carries the organization's current integer
+        `version`; there is no version field in the body. Missing or invalid If-Match returns 400
+        VALIDATION_FAILED (details.fields.If-Match); a stale version returns 409 CONFLICT. On success
+        version increases by 1; no ETag header is sent, read `version` from the response body.
+        Requires org:update (brand_owner, brand_admin, agency_owner). Non-members get 404; a suspended
+        organization returns 403 ORGANIZATION_ACCESS_DENIED. Audited.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
-      x-clipx-permission: organization:update
+      x-clipx-permission: org:update
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
+        - $ref: "#/components/parameters/IfMatchVersion"
       requestBody:
         required: true
         content:
@@ -669,13 +912,15 @@ paths:
     get:
       operationId: organizationMembersList
       summary: List organization members
+      description: |
+        Returns the full member list in one response (no pagination; the query is capped at 500 rows),
+        oldest membership first. Requires org:members:read (brand_owner, brand_admin, brand_moderator,
+        agency_owner, agency_manager); other members get 403 PERMISSION_DENIED, non-members 404, and a
+        suspended organization 403 ORGANIZATION_ACCESS_DENIED.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
-      x-clipx-permission: member:read
-      parameters:
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
+      x-clipx-permission: org:members:read
       responses:
         "200":
           description: Members.
@@ -683,12 +928,14 @@ paths:
             application/json:
               schema:
                 allOf:
-                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
                       data:
                         type: array
+                        maxItems: 500
                         items: {$ref: "#/components/schemas/OrganizationMember"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -698,14 +945,24 @@ paths:
     post:
       operationId: organizationInvitationsCreate
       summary: Invite a person to the organization
-      description: Secure expiring invitation token sent by email. Inviter cannot grant a role above their own [P].
+      description: |
+        Requires a verified email (403 EMAIL_NOT_VERIFIED) and org:members:invite (brand_owner, brand_admin,
+        agency_owner). The role must be valid for the organization type (else 400 VALIDATION_FAILED,
+        details.fields.role) and only an owner can invite with an owner role (403 PERMISSION_DENIED).
+        Inviting a current member returns 409 CONFLICT. Earlier pending invitations for the same email in
+        this organization are revoked. A single-use token (valid 7 days, default, PROPOSED in D-019) is
+        emailed and never returned by the API.
+        Idempotency-Key is required: missing or malformed returns 400 VALIDATION_FAILED; a replay with the
+        same key, path and body returns the stored 201 data; the same key with a different payload returns
+        409 IDEMPOTENCY_CONFLICT. Replays carry the `Idempotent-Replayed: true` header. Not rate-limited
+        (invite caps are an open item, PHASE2_READINESS G-08).
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
-      x-clipx-permission: member:invite
+      x-clipx-permission: org:members:invite
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
-        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+        - $ref: "#/components/parameters/IdempotencyKeyRequired"
       requestBody:
         required: true
         content:
@@ -713,7 +970,9 @@ paths:
             schema: {$ref: "#/components/schemas/CreateInvitationRequest"}
       responses:
         "201":
-          description: Invitation created.
+          description: Invitation created (or replayed).
+          headers:
+            Idempotent-Replayed: {$ref: "#/components/headers/IdempotentReplayed"}
           content:
             application/json:
               schema:
@@ -727,7 +986,6 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
-        "429": {$ref: "#/components/responses/TooManyRequests"}
   /organizations/{id}/members/{memberId}:
     parameters:
       - $ref: "#/components/parameters/IdPath"
@@ -735,11 +993,15 @@ paths:
     patch:
       operationId: organizationMembersUpdate
       summary: Change a member's role
-      description: Cannot escalate above caller's role; cannot demote the last owner [P].
+      description: |
+        Requires org:members:manage (brand_owner, brand_admin, agency_owner). The role must be valid for the
+        organization type (else 400 VALIDATION_FAILED, details.fields.role). Only an owner can grant an owner
+        role or change an owner's role (403 PERMISSION_DENIED). Demoting the last owner returns 409 CONFLICT.
+        Unknown memberId in this organization returns 404. No version check (no If-Match, no body version). Audited.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
-      x-clipx-permission: member:update_role
+      x-clipx-permission: org:members:manage
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
@@ -749,10 +1011,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [role, expectedVersion]
+              required: [role]
               properties:
                 role: {$ref: "#/components/schemas/OrganizationRole"}
-                expectedVersion: {type: integer, minimum: 0}
       responses:
         "200":
           description: Updated member.
@@ -772,15 +1033,19 @@ paths:
     delete:
       operationId: organizationMembersRemove
       summary: Remove a member
-      description: Cannot remove the last owner [P]. Removal revokes the member's access to the workspace immediately.
+      description: |
+        Requires org:members:manage. Only an owner can remove an owner (403 PERMISSION_DENIED); removing the
+        last owner returns 409 CONFLICT. Removal takes effect immediately, and if the removed user's active
+        workspace was this organization it is reset to none. Audited.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
-      x-clipx-permission: member:remove
+      x-clipx-permission: org:members:manage
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
         "204": {description: Removed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -791,7 +1056,11 @@ paths:
     post:
       operationId: invitationsAccept
       summary: Accept an organization invitation
-      description: "[P] Authenticated user's verified email must match the invited email."
+      description: |
+        Requires a signed-in user whose account email equals the invited email. An unknown, expired, already
+        accepted or declined, revoked or other-email token returns 400 INVALID_TOKEN. Accepting also requires
+        a verified email (403 EMAIL_NOT_VERIFIED, checked after the token). Creates the membership with the
+        invited role (an existing membership is left unchanged). The active workspace is not changed.
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
@@ -799,7 +1068,7 @@ paths:
         - $ref: "#/components/parameters/CsrfHeader"
       responses:
         "200":
-          description: Membership created.
+          description: Invitation accepted.
           content:
             application/json:
               schema:
@@ -807,25 +1076,38 @@ paths:
                   - $ref: "#/components/schemas/SuccessEnvelope"
                   - type: object
                     properties:
-                      data: {$ref: "#/components/schemas/OrganizationMember"}
+                      data: {$ref: "#/components/schemas/InvitationResponse"}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "409": {$ref: "#/components/responses/Conflict"}
   /invitations/{token}/decline:
     parameters:
       - $ref: "#/components/parameters/InvitationTokenPath"
     post:
       operationId: invitationsDecline
       summary: Decline an organization invitation
+      description: |
+        Requires a signed-in user whose account email equals the invited email; the same token rules as
+        accept apply (400 INVALID_TOKEN). A verified email is not required to decline.
       tags: [Organizations]
-      security: [{}, {cookieAuth: []}, {bearerAuth: []}]
       x-clipx-phase: 1
       x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
       responses:
-        "204": {description: Declined.}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "409": {$ref: "#/components/responses/Conflict"}
+        "200":
+          description: Invitation declined (accepted is false).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/InvitationResponse"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /organizations/{id}/brands:
     parameters:
       - $ref: "#/components/parameters/IdPath"
@@ -835,6 +1117,7 @@ paths:
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: brand:read
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -861,6 +1144,7 @@ paths:
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: brand:create
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -896,6 +1180,7 @@ paths:
       tags: [Organizations]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: brand:update
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -957,6 +1242,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.user:read
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -986,6 +1272,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.user:read
       responses:
         "200":
@@ -1010,6 +1297,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.user:suspend
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -1042,6 +1330,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.user:reactivate
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -1073,6 +1362,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.audit_log:read
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -1105,6 +1395,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.settings:read
       responses:
         "200":
@@ -1130,6 +1421,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.settings:update
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -1179,6 +1471,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.feature_flag:read
       responses:
         "200":
@@ -1204,6 +1497,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 1
       x-clipx-status: specified
+      x-clipx-implemented: false
       x-clipx-permission: admin.feature_flag:update
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
@@ -1638,18 +1932,27 @@ components:
       in: cookie
       name: clipx_at
       description: |
-        [P] Short-lived access token in an HttpOnly, Secure, SameSite cookie (MS §11). Cookie name, token
-        format and TTL are decisions pending. Cookie-authenticated mutations also require the
-        X-CSRF-Token header (MS §11, §45).
+        Access token cookie set by /auth/login and /auth/refresh: HS256 JWT (claims sub, sid), HttpOnly,
+        SameSite=Lax, Path=/, Max-Age = ACCESS_TOKEN_TTL_SECONDS (900 s = 15 min; default, PROPOSED in D-019).
+        Secure when COOKIE_SECURE=true (mandatory in staging and production); Domain = COOKIE_DOMAIN when set.
+        The session row is checked on every request, so revocation is immediate (MS §11). If both this cookie
+        and a Bearer header are sent, the cookie is used. Cookie-carrying mutations also require X-CSRF-Token.
     refreshCookie:
       type: apiKey
       in: cookie
       name: clipx_rt
-      description: "[P] Rotating refresh token cookie, scoped to /api/v1/auth/refresh (MS §11, §31)."
+      description: |
+        Opaque refresh token (32 random bytes, stored only as a SHA-256 hash), HttpOnly, SameSite=Strict,
+        Path=/api/v1/auth, Max-Age = REFRESH_TOKEN_TTL_SECONDS (30 days; default, PROPOSED in D-019).
+        Single use: rotated on every /auth/refresh; reuse revokes the session (MS §11, §31).
     bearerAuth:
       type: http
       scheme: bearer
-      description: "[P] For non-browser clients only; support in v1 is a pending decision."
+      bearerFormat: JWT
+      description: |
+        The same access token as clipx_at, for non-browser clients (Bearer accepted; default, PROPOSED in
+        D-019). Tokens are only delivered as cookies (never in response bodies). A request that uses Bearer
+        and carries no clipx_* auth cookie is exempt from the CSRF check.
     webhookSignature:
       type: apiKey
       in: header
@@ -1658,28 +1961,49 @@ components:
 
   headers:
     SetAuthCookies:
-      description: Sets or clears auth cookies (HttpOnly, Secure, SameSite) and the readable CSRF cookie [P].
+      description: |
+        Sets (login, refresh) or clears (logout, logout-all, password reset, failed refresh, revoking the
+        current session) the clipx_at and clipx_rt cookies; attributes are under securitySchemes. Any
+        /api/v1 response except /health/* may also set clipx_csrf when the request had none.
+      schema: {type: string}
+    SetCsrfCookie:
+      description: |
+        clipx_csrf: readable by page script (not HttpOnly), SameSite=Lax, Path=/, Secure/Domain as for the
+        auth cookies; value is 24 random bytes base64url (32 characters). Set only when the request had no
+        clipx_csrf cookie.
       schema: {type: string}
     RequestId:
-      description: "[P] Correlation ID echoed from meta.requestId."
+      description: Correlation ID, equal to meta.requestId / error.requestId. A valid inbound X-Request-Id is echoed; otherwise a new req_<24 hex> id.
       schema: {type: string}
+    IdempotentReplayed:
+      description: Present with value "true" only when the response replays a stored idempotent result.
+      schema: {type: string, const: "true"}
     RetryAfter:
-      description: Seconds to wait before retrying.
+      description: Seconds until the rate-limit window resets.
       schema: {type: integer, minimum: 0}
+    RateLimit:
+      description: IETF draft-8 RateLimit header, e.g. `"login"; r=19; t=900` (remaining, seconds to reset).
+      schema: {type: string}
+    RateLimitPolicy:
+      description: IETF draft-8 RateLimit-Policy header, e.g. `"login"; q=20; w=900; pk=:...:`.
+      schema: {type: string}
 
   parameters:
     RequestIdHeader:
       name: X-Request-Id
       in: header
       required: false
-      description: "[P] Optional client correlation ID; replaced by the server if invalid."
+      description: Optional client correlation ID; echoed when it matches the pattern, otherwise replaced by a server-generated req_<24 hex> id.
       schema: {type: string, pattern: "^[A-Za-z0-9_-]{8,64}$"}
     CsrfHeader:
       name: X-CSRF-Token
       in: header
       required: false
-      description: "[P] Required for cookie-authenticated mutations (double-submit token). Not used with bearer auth."
-      schema: {type: string, minLength: 16, maxLength: 256}
+      description: |
+        Double-submit token; must equal the clipx_csrf cookie (get it from GET /auth/csrf). Required on every
+        POST, PATCH and DELETE, authenticated or not, unless the request carries no clipx_* auth cookie and
+        uses Authorization: Bearer. Missing or mismatched: 403 CSRF_INVALID (default, PROPOSED in D-019).
+      schema: {type: string}
     IdempotencyKeyOptional:
       name: Idempotency-Key
       in: header
@@ -1690,26 +2014,50 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: Required for money-moving operations (MS §37, §39).
+      description: |
+        Required on money-moving operations (MS §37, §39) and, in Phase 1, on POST /organizations and
+        POST /organizations/{id}/invitations (D-019, PROPOSED). Missing or malformed: 400 VALIDATION_FAILED
+        (details.fields.Idempotency-Key when missing). Scoped per user and route; records are kept 24 h
+        (default, PROPOSED in D-019). Same key with the same path parameters and body returns the stored status
+        and data again (with fresh meta); same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
       schema: {$ref: "#/components/schemas/IdempotencyKey"}
+    IfMatchVersion:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        The resource's current `version` as an integer from 1 to 2147483647. Double quotes are stripped, so
+        3 and "3" are equivalent; weak tags such as W/"3" are rejected. Missing or invalid: 400
+        VALIDATION_FAILED (details.fields.If-Match). Stale: 409 CONFLICT.
+      schema: {type: string, pattern: "^\"?[1-9][0-9]*\"?$", examples: ["3", "\"3\""]}
     Limit:
       name: limit
       in: query
       required: false
-      description: "Page size. Default 24 (MS §35 example); [P] max 100."
-      schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+      description: Page size, integer 1-100, default 20 (pageQuerySchema). Out of range or not an integer returns 400 VALIDATION_FAILED.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     Cursor:
       name: cursor
       in: query
       required: false
       description: Opaque cursor from meta.pagination.nextCursor (MS §35).
-      schema: {type: string, maxLength: 1024}
+      schema: {type: string, maxLength: 200}
+    OrganizationsCursor:
+      name: cursor
+      in: query
+      required: false
+      description: meta.pagination.nextCursor from the previous page (a membership id). Must be a UUID; anything else returns 400 VALIDATION_FAILED.
+      schema: {type: string, format: uuid}
     IdPath:
       {name: id, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     SessionIdPath:
-      {name: sessionId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      name: sessionId
+      in: path
+      required: true
+      description: Session UUID. A malformed value returns 404 NOT_FOUND, not 400.
+      schema: {type: string, format: uuid}
     MemberIdPath:
-      {name: memberId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      {name: memberId, in: path, required: true, description: Membership UUID (OrganizationMember.id); malformed returns 400 VALIDATION_FAILED., schema: {$ref: "#/components/schemas/Id"}}
     BrandIdPath:
       {name: brandId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
     CampaignIdPath:
@@ -1725,49 +2073,41 @@ components:
       description: Lower- or upper-case form is a pending decision; spec enum examples use YOUTUBE, INSTAGRAM.
       schema: {type: string, maxLength: 32}
     InvitationTokenPath:
-      {name: token, in: path, required: true, schema: {type: string, minLength: 16, maxLength: 512}}
+      name: token
+      in: path
+      required: true
+      description: Single-use invitation token from the email link. Length outside 20-200 returns 400 VALIDATION_FAILED.
+      schema: {type: string, minLength: 20, maxLength: 200}
 
   responses:
-    GenericAccepted:
-      description: Accepted. Generic response that does not reveal whether an account exists.
-      content:
-        application/json:
-          schema:
-            allOf:
-              - $ref: "#/components/schemas/SuccessEnvelope"
-              - type: object
-                properties:
-                  data:
-                    type: object
-                    required: [accepted]
-                    properties:
-                      accepted: {type: boolean, const: true}
     NoContentClearsCookies:
       description: Done. Auth cookies cleared.
       headers:
         Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
     BadRequest:
-      description: Invalid request (VALIDATION_FAILED and similar).
+      description: |
+        VALIDATION_FAILED (details.fields maps each invalid field path to a message; also malformed or
+        oversized JSON, missing headers such as Idempotency-Key or If-Match) or INVALID_TOKEN.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     Unauthorized:
-      description: Authentication required or failed (AUTH_REQUIRED, INVALID_CREDENTIALS).
+      description: AUTH_REQUIRED (no valid session) or INVALID_CREDENTIALS.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     Forbidden:
-      description: Permission denied (PERMISSION_DENIED, ACCOUNT_SUSPENDED, ORGANIZATION_ACCESS_DENIED, CSRF_TOKEN_INVALID).
+      description: CSRF_INVALID, PERMISSION_DENIED, ACCOUNT_SUSPENDED, ORGANIZATION_ACCESS_DENIED, EMAIL_NOT_VERIFIED or FEATURE_DISABLED.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     NotFound:
-      description: Resource unavailable or not found.
+      description: NOT_FOUND. Also used instead of 403 for resources of another tenant or user.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     Conflict:
-      description: State conflict or duplicate operation (incl. IDEMPOTENCY_CONFLICT, version conflicts).
+      description: CONFLICT (state or version conflict) or IDEMPOTENCY_CONFLICT.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
@@ -1777,14 +2117,16 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     TooManyRequests:
-      description: Rate limit exceeded.
+      description: RATE_LIMITED. Limits are in-memory per API process (D-015).
       headers:
         Retry-After: {$ref: "#/components/headers/RetryAfter"}
+        RateLimit: {$ref: "#/components/headers/RateLimit"}
+        RateLimit-Policy: {$ref: "#/components/headers/RateLimitPolicy"}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
     InternalError:
-      description: Unexpected internal failure. Never includes stack traces or secrets (MS §30).
+      description: INTERNAL_ERROR. Never includes stack traces or secrets (MS §30).
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorEnvelope"}
@@ -1800,10 +2142,8 @@ components:
     # ---------- primitives
     Id:
       type: string
-      description: "Opaque identifier. Format pending decision ([P] prefixed ULID)."
-      minLength: 1
-      maxLength: 64
-      pattern: "^[A-Za-z0-9_-]+$"
+      format: uuid
+      description: UUID (database ids are PostgreSQL uuid columns).
     Timestamp:
       type: string
       format: date-time
@@ -1812,10 +2152,11 @@ components:
       type: string
       format: email
       maxLength: 254
+      description: Trimmed and lower-cased by the server before validation.
     Password:
       type: string
-      description: "[P] Policy pending decision; minimum 12 characters, checked against breached-password list."
-      minLength: 12
+      description: 10-128 characters with more than two distinct characters (default, PROPOSED in D-019). No breached-password check in Phase 1.
+      minLength: 10
       maxLength: 128
     CountryCode:
       type: string
@@ -1827,10 +2168,10 @@ components:
       pattern: "^\\+[1-9][0-9]{6,14}$"
     IdempotencyKey:
       type: string
-      description: "[P] Client-generated (UUID recommended)."
+      description: Client-generated, 8-100 URL-safe characters (a UUID works).
       minLength: 8
-      maxLength: 128
-      pattern: "^[A-Za-z0-9_.:-]+$"
+      maxLength: 100
+      pattern: "^[A-Za-z0-9_-]{8,100}$"
     Money:
       type: string
       description: Integer amount in minor units (paise for INR) as a decimal string (D-012, MS §35). Never a float.
@@ -1854,8 +2195,9 @@ components:
       type: object
       required: [requestId, timestamp]
       properties:
-        requestId: {type: string, examples: [req_01]}
+        requestId: {type: string, examples: [req_0123456789abcdef01234567]}
         timestamp: {$ref: "#/components/schemas/Timestamp"}
+        pagination: {$ref: "#/components/schemas/PaginationMeta"}
     SuccessEnvelope:
       type: object
       required: [success, data, meta]
@@ -1865,12 +2207,11 @@ components:
         meta: {$ref: "#/components/schemas/ResponseMeta"}
     PaginationMeta:
       type: object
-      description: "[P] Shape pending decision. Cursor pagination with stable sort and unique tie-breaker (MS §35)."
-      required: [limit, nextCursor, hasMore]
+      description: Cursor pagination with a stable sort and unique tie-breaker (MS §35). nextCursor is null on the last page.
+      required: [nextCursor, limit]
       properties:
-        limit: {type: integer, minimum: 1}
         nextCursor: {type: [string, "null"]}
-        hasMore: {type: boolean}
+        limit: {type: integer, minimum: 1, maximum: 100}
     PaginatedEnvelope:
       type: object
       required: [success, data, meta]
@@ -1887,9 +2228,20 @@ components:
     ErrorCode:
       type: string
       description: |
-        Stable machine-readable codes. Values from MS §39 plus [P] generic codes (VALIDATION_FAILED and
-        following) that are not in the spec and need approval. Codes are append-only.
+        Stable machine-readable codes; equal to ERROR_CODES in packages/contracts/src/errors.ts (default HTTP
+        status per code is ERROR_STATUS there). Generic codes (VALIDATION_FAILED through INVALID_TOKEN) were
+        added to the MS §39 list (D-019, PROPOSED). Codes are append-only.
       enum:
+        - VALIDATION_FAILED
+        - NOT_FOUND
+        - CONFLICT
+        - RATE_LIMITED
+        - CSRF_INVALID
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+        - FEATURE_DISABLED
+        - EMAIL_NOT_VERIFIED
+        - INVALID_TOKEN
         - AUTH_REQUIRED
         - INVALID_CREDENTIALS
         - PERMISSION_DENIED
@@ -1919,21 +2271,6 @@ components:
         - INVALID_WEBHOOK_SIGNATURE
         - IDEMPOTENCY_CONFLICT
         - PROVIDER_UNAVAILABLE
-        - VALIDATION_FAILED
-        - NOT_FOUND
-        - CONFLICT
-        - RATE_LIMITED
-        - CSRF_TOKEN_INVALID
-        - EMAIL_NOT_VERIFIED
-        - TWO_FACTOR_REQUIRED
-        - SESSION_REVOKED
-        - TOKEN_INVALID_OR_EXPIRED
-        - IDEMPOTENCY_KEY_REQUIRED
-        - IDEMPOTENCY_IN_PROGRESS
-        - FEATURE_DISABLED
-        - MAINTENANCE_MODE
-        - INTERNAL_ERROR
-        - SERVICE_UNAVAILABLE
     ErrorEnvelope:
       type: object
       required: [success, error]
@@ -1941,60 +2278,66 @@ components:
         success: {type: boolean, const: false}
         error:
           type: object
-          required: [code, message, requestId]
+          required: [code, message, details, requestId]
           properties:
             code: {$ref: "#/components/schemas/ErrorCode"}
             message: {type: string, description: User-safe message. No stack traces or secrets.}
             details:
               type: object
-              description: "[P] Optional structured details; for validation errors `fields`."
+              description: Always present (empty object when there is nothing to add). Validation errors carry `fields`.
+              additionalProperties: true
               properties:
                 fields:
-                  type: array
-                  items:
-                    type: object
-                    required: [path, issue]
-                    properties:
-                      path: {type: string}
-                      issue: {type: string}
+                  type: object
+                  description: Map of field path (dot-joined; "_" for the whole body) to the first message for that field.
+                  additionalProperties: {type: string}
             requestId: {type: string}
       examples:
         - success: false
           error:
-            code: CAMPAIGN_BUDGET_EXHAUSTED
-            message: This campaign has no remaining reward budget.
-            details: {}
-            requestId: req_01
+            code: VALIDATION_FAILED
+            message: Some fields are invalid. Check the highlighted fields and try again.
+            details:
+              fields:
+                password: Use at least 10 characters
+            requestId: req_0123456789abcdef01234567
 
     # ---------- health
     HealthStatus:
       type: object
-      required: [status]
+      required: [status, checks]
       properties:
-        status: {type: string, enum: [ok, degraded, unavailable]}
+        status: {type: string, const: ok}
+        checks:
+          type: object
+          required: [database]
+          properties:
+            database: {type: string, const: ok}
 
     # ---------- auth
     RegisterRequest:
       type: object
-      additionalProperties: false
-      required: [name, email, password, country, acceptTerms]
+      required: [email, password, displayName, acceptTerms]
       properties:
-        name: {type: string, minLength: 1, maxLength: 120}
         email: {$ref: "#/components/schemas/Email"}
         password: {$ref: "#/components/schemas/Password"}
-        country: {$ref: "#/components/schemas/CountryCode"}
-        phone: {$ref: "#/components/schemas/PhoneE164"}
+        displayName: {type: string, minLength: 1, maxLength: 80, description: Trimmed before validation.}
+        intent:
+          type: string
+          enum: [creator, brand, agency]
+          default: creator
+          description: creator grants the creator platform role; brand or agency creates the first organization with the user as owner. Does not grant platform permissions.
+        organizationName:
+          type: string
+          minLength: 2
+          maxLength: 120
+          description: Required when intent is brand or agency; ignored for creator. Trimmed before validation.
         acceptTerms:
           type: boolean
           const: true
-          description: Acceptance of relevant terms (MS §12). Accepted document versions are recorded server-side [P].
-        intendedRole:
-          type: string
-          enum: [CREATOR, BRAND]
-          description: "[P] Routing hint from /register/creator or /register/brand (MS §9). Does not grant permissions."
+          description: Must be true (MS §12).
     LoginRequest:
       type: object
-      additionalProperties: false
       required: [email, password]
       properties:
         email: {$ref: "#/components/schemas/Email"}
@@ -2006,43 +2349,67 @@ components:
           properties:
             data:
               type: object
-              required: [twoFactorRequired]
+              required: [twoFactorRequired, sessionId]
               properties:
-                twoFactorRequired: {type: boolean}
-                user: {$ref: "#/components/schemas/User"}
-                session: {$ref: "#/components/schemas/SessionTokensInfo"}
-    SessionTokensInfo:
+                twoFactorRequired: {type: boolean, const: false, description: Always false while 2FA is gated.}
+                sessionId: {$ref: "#/components/schemas/Id"}
+    SessionRef:
       type: object
-      description: Token values are never returned in the body for browser clients; only expiry metadata [P].
-      required: [accessTokenExpiresAt]
+      description: Token values are never returned in the body; only the session id.
+      required: [sessionId]
       properties:
-        accessTokenExpiresAt: {$ref: "#/components/schemas/Timestamp"}
-        refreshExpiresAt: {$ref: "#/components/schemas/Timestamp"}
+        sessionId: {$ref: "#/components/schemas/Id"}
     TokenRequest:
       type: object
-      additionalProperties: false
       required: [token]
       properties:
-        token: {type: string, minLength: 16, maxLength: 512}
+        token: {type: string, minLength: 20, maxLength: 200}
     Session:
       type: object
-      required: [id, createdAt, lastSeenAt, current]
+      required: [id, userAgent, ipAddress, createdAt, lastUsedAt, current]
       properties:
         id: {$ref: "#/components/schemas/Id"}
+        userAgent: {type: [string, "null"], maxLength: 400}
+        ipAddress: {type: [string, "null"], maxLength: 64, description: Client address as seen by the API (not truncated).}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
-        lastSeenAt: {$ref: "#/components/schemas/Timestamp"}
+        lastUsedAt: {$ref: "#/components/schemas/Timestamp"}
         current: {type: boolean}
-        userAgent: {type: string, maxLength: 512}
-        deviceLabel: {type: string, maxLength: 120}
-        ipApprox: {type: string, description: "[P] Coarse location or truncated IP only (PII minimization, MS §45)."}
 
     # ---------- users
     UserStatus:
       type: string
-      enum: [ACTIVE, SUSPENDED, PENDING_DELETION]
-      description: "[P] PENDING_DELETION supports account deletion requests (MS §45)."
+      enum: [active, suspended, deleted]
+    ThemePreference:
+      type: string
+      enum: [system, light, dark]
+      description: Persisted per account (D-007).
+    Me:
+      type: object
+      required: [id, email, emailVerified, displayName, status, platformRoles, themePreference, activeOrganizationId, createdAt]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        email: {type: string}
+        emailVerified: {type: boolean}
+        displayName: {type: string}
+        status: {$ref: "#/components/schemas/UserStatus"}
+        platformRoles:
+          type: array
+          items: {$ref: "#/components/schemas/PlatformRole"}
+        themePreference: {$ref: "#/components/schemas/ThemePreference"}
+        activeOrganizationId:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName: {type: string, minLength: 1, maxLength: 80, description: Trimmed before validation.}
+        themePreference: {$ref: "#/components/schemas/ThemePreference"}
     User:
       type: object
+      description: Admin view of a user (admin endpoints are not implemented yet; design only).
       required: [id, name, email, emailVerified, status, createdAt]
       properties:
         id: {$ref: "#/components/schemas/Id"}
@@ -2057,14 +2424,6 @@ components:
         hasCreatorProfile: {type: boolean}
         preferredTheme: {type: string, enum: [SYSTEM, LIGHT, DARK], description: "Persisted per account (D-007)."}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
-    UpdateMeRequest:
-      type: object
-      additionalProperties: false
-      minProperties: 1
-      properties:
-        name: {type: string, minLength: 1, maxLength: 120}
-        country: {$ref: "#/components/schemas/CountryCode"}
-        preferredTheme: {type: string, enum: [SYSTEM, LIGHT, DARK]}
     AdminUser:
       allOf:
         - $ref: "#/components/schemas/User"
@@ -2080,94 +2439,159 @@ components:
     # ---------- roles and permissions
     PlatformRole:
       type: string
-      description: Platform-scoped roles from MS §11 (see PERMISSIONS_MATRIX.md).
-      enum: [CREATOR, SUPPORT_AGENT, FINANCE_ADMINISTRATOR, RISK_REVIEWER, PLATFORM_ADMINISTRATOR, SUPER_ADMINISTRATOR]
+      description: Platform-scoped roles (MS §11; PLATFORM_ROLES in packages/contracts/src/rbac.ts).
+      enum: [creator, support_agent, finance_admin, risk_reviewer, platform_admin, super_admin]
     OrganizationRole:
       type: string
-      description: Organization-scoped roles from MS §11. Brand roles apply to brand organizations, agency roles to agency organizations [P].
-      enum: [BRAND_OWNER, BRAND_ADMINISTRATOR, BRAND_MODERATOR, BRAND_ANALYST, BRAND_MEMBER, AGENCY_OWNER, AGENCY_MANAGER]
-    Permission:
+      description: |
+        Organization-scoped roles (MS §11; ORG_ROLES in rbac.ts). Valid per organization type
+        (ORG_ROLES_BY_TYPE): brand = brand_owner, brand_admin, brand_moderator, brand_analyst, brand_member;
+        agency = agency_owner, agency_manager, brand_moderator, brand_analyst, brand_member.
+      enum: [brand_owner, brand_admin, brand_moderator, brand_analyst, brand_member, agency_owner, agency_manager]
+    OrgPermission:
       type: string
-      description: "resource:action permission string (see PERMISSIONS_MATRIX.md)."
-      pattern: "^[a-z][a-z_.]*:[a-z_]+$"
+      description: Organization permissions (ORG_PERMISSIONS in rbac.ts); granted only by membership of the target organization.
+      enum:
+        - "org:read"
+        - "org:update"
+        - "org:delete"
+        - "org:members:read"
+        - "org:members:invite"
+        - "org:members:manage"
+        - "org:brands:manage"
+        - "campaign:read"
+        - "campaign:create"
+        - "campaign:update"
+        - "campaign:budget:update"
+        - "campaign:publish"
+        - "submission:read"
+        - "submission:review"
+        - "analytics:read"
+        - "billing:read"
+        - "billing:fund"
+        - "agency:clients:manage"
+    PlatformPermission:
+      type: string
+      description: Platform permissions (PLATFORM_PERMISSIONS in rbac.ts).
+      enum:
+        - "creator:self"
+        - "admin:access"
+        - "admin:users:read"
+        - "admin:users:suspend"
+        - "admin:orgs:read"
+        - "admin:support:tickets"
+        - "admin:audit:read"
+        - "admin:flags:manage"
+        - "admin:settings:manage"
+        - "admin:roles:manage"
+        - "risk:review"
+        - "kyc:documents:reveal"
+        - "finance:ledger:read"
+        - "finance:adjustment:propose"
+        - "finance:adjustment:approve"
+        - "finance:payout:approve"
+    Permission:
+      description: Any permission string (see PERMISSIONS_MATRIX.md and rbac.ts).
+      anyOf:
+        - $ref: "#/components/schemas/OrgPermission"
+        - $ref: "#/components/schemas/PlatformPermission"
     EffectivePermissions:
       type: object
-      required: [workspaceId, platformRoles, permissions]
+      required: [platform, organization]
       properties:
-        workspaceId: {$ref: "#/components/schemas/Id"}
-        organizationId: {type: [string, "null"]}
-        platformRoles:
+        platform:
           type: array
-          items: {$ref: "#/components/schemas/PlatformRole"}
-        organizationRole:
+          description: Permissions from the caller's platform roles.
+          items: {$ref: "#/components/schemas/PlatformPermission"}
+        organization:
+          description: Permissions in the active organization; null when there is none or the caller is not a member.
           oneOf:
-            - $ref: "#/components/schemas/OrganizationRole"
+            - type: object
+              required: [organizationId, role, permissions]
+              properties:
+                organizationId: {$ref: "#/components/schemas/Id"}
+                role: {$ref: "#/components/schemas/OrganizationRole"}
+                permissions:
+                  type: array
+                  items: {$ref: "#/components/schemas/OrgPermission"}
             - type: "null"
-        permissions:
-          type: array
-          items: {$ref: "#/components/schemas/Permission"}
     Workspace:
       type: object
-      required: [id, type, name, active]
+      required: [kind, organizationId, name, organizationType, role]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        type: {type: string, enum: [CREATOR, ORGANIZATION, ADMIN], description: "[P] Workspace kinds."}
-        name: {type: string}
-        organizationId: {type: [string, "null"]}
+        kind: {type: string, enum: [creator, organization]}
+        organizationId:
+          description: null for the creator workspace.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        name: {type: string, description: '"Creator" for the creator workspace, else the organization name.'}
         organizationType:
           oneOf:
             - $ref: "#/components/schemas/OrganizationType"
             - type: "null"
         role:
+          description: '"creator" for the creator workspace, else the caller''s organization role.'
           oneOf:
             - $ref: "#/components/schemas/OrganizationRole"
+            - type: string
+              const: creator
+    ActiveWorkspace:
+      type: object
+      required: [activeOrganizationId]
+      properties:
+        activeOrganizationId:
+          description: null means the creator workspace.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
             - type: "null"
-        active: {type: boolean}
 
     # ---------- organizations
     OrganizationType:
       type: string
-      enum: [BRAND, AGENCY]
-      description: "[P] Explicit type field is not specified in MS §29; decision needed."
+      enum: [brand, agency]
     Organization:
       type: object
-      required: [id, name, type, createdAt, version]
+      required: [id, name, slug, type, status, websiteUrl, myRole, createdAt, version]
       properties:
         id: {$ref: "#/components/schemas/Id"}
         name: {type: string}
+        slug: {type: string, description: Unique, derived from the name at creation.}
         type: {$ref: "#/components/schemas/OrganizationType"}
-        websiteUrl: {type: [string, "null"], format: uri}
-        callerRole: {$ref: "#/components/schemas/OrganizationRole"}
+        status: {type: string, enum: [active, suspended]}
+        websiteUrl: {type: [string, "null"]}
+        myRole: {$ref: "#/components/schemas/OrganizationRole"}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
-        version: {type: integer, minimum: 0}
+        version: {type: integer, minimum: 1, description: Starts at 1; send as If-Match on PATCH.}
     CreateOrganizationRequest:
       type: object
       additionalProperties: false
       required: [name, type]
       properties:
-        name: {type: string, minLength: 2, maxLength: 120}
+        name: {type: string, minLength: 2, maxLength: 120, description: Trimmed before validation.}
         type: {$ref: "#/components/schemas/OrganizationType"}
-        websiteUrl: {type: string, format: uri, maxLength: 2048}
     UpdateOrganizationRequest:
       type: object
       additionalProperties: false
-      required: [expectedVersion]
-      minProperties: 2
+      description: Both fields optional; the version goes in If-Match, not in the body.
       properties:
-        name: {type: string, minLength: 2, maxLength: 120}
-        websiteUrl: {type: [string, "null"], format: uri, maxLength: 2048}
-        expectedVersion: {type: integer, minimum: 0}
+        name: {type: string, minLength: 2, maxLength: 120, description: Trimmed before validation.}
+        websiteUrl:
+          type: [string, "null"]
+          format: uri
+          pattern: "^https?://"
+          maxLength: 300
+          description: "http or https URL only (javascript: and data: URLs are rejected with 400); null clears it."
     OrganizationMember:
       type: object
-      required: [id, userId, name, role, joinedAt, version]
+      required: [id, userId, displayName, email, role, joinedAt]
       properties:
         id: {$ref: "#/components/schemas/Id"}
         userId: {$ref: "#/components/schemas/Id"}
-        name: {type: string}
-        email: {type: string, description: "Visible to owners/admins only [P]."}
+        displayName: {type: string}
+        email: {type: string, description: Returned to everyone who may list or manage members.}
         role: {$ref: "#/components/schemas/OrganizationRole"}
         joinedAt: {$ref: "#/components/schemas/Timestamp"}
-        version: {type: integer, minimum: 0}
     CreateInvitationRequest:
       type: object
       additionalProperties: false
@@ -2177,14 +2601,20 @@ components:
         role: {$ref: "#/components/schemas/OrganizationRole"}
     Invitation:
       type: object
-      required: [id, organizationId, email, role, status, expiresAt]
+      description: The invitation token is emailed and never returned.
+      required: [id, email, role, expiresAt]
       properties:
         id: {$ref: "#/components/schemas/Id"}
-        organizationId: {$ref: "#/components/schemas/Id"}
-        email: {$ref: "#/components/schemas/Email"}
+        email: {type: string}
         role: {$ref: "#/components/schemas/OrganizationRole"}
-        status: {type: string, enum: [PENDING, ACCEPTED, DECLINED, EXPIRED, REVOKED]}
         expiresAt: {$ref: "#/components/schemas/Timestamp"}
+    InvitationResponse:
+      type: object
+      required: [organizationId, accepted, role]
+      properties:
+        organizationId: {$ref: "#/components/schemas/Id"}
+        accepted: {type: boolean, description: true for accept, false for decline.}
+        role: {$ref: "#/components/schemas/OrganizationRole"}
     Brand:
       type: object
       description: "[P] Brand fields are not enumerated in the spec; minimal set proposed."
