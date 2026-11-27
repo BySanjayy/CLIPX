@@ -354,6 +354,22 @@ async function loadForCaller(ctx: AppContext, req: Request, id: string) {
   return { rel, agencyRole, clientRole, can };
 }
 
+/**
+ * Agency relationships of a CLIENT organization (pending invitations and active/ended ones),
+ * for that organization's direct members. Delegated agency access does not count here.
+ */
+export async function clientRelationships(ctx: AppContext, req: Request, organizationId: string) {
+  const access = await effectiveOrgAccess(ctx, req.auth!.userId, organizationId);
+  if (!access || access.via !== 'member') throw new AppError('NOT_FOUND');
+  const rows = await ctx.db.agencyClient.findMany({
+    where: { clientOrgId: organizationId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 200,
+    include: { agency: orgSummary, client: orgSummary },
+  });
+  return rows.map(toRelationshipDto);
+}
+
 export async function getRelationship(ctx: AppContext, req: Request, id: string) {
   return toRelationshipDto((await loadForCaller(ctx, req, id)).rel);
 }

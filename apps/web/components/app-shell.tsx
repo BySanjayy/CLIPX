@@ -89,7 +89,10 @@ export function AppShell({ area, children }: { area: Area; children: React.React
   const switchTo = async (organizationId: string | null) => {
     await api('/me/workspaces/switch', { method: 'POST', body: { organizationId } });
     await qc.invalidateQueries();
-    router.push(organizationId ? '/brand' : '/creator');
+    const target = workspaces.data?.find((w) => w.organizationId === organizationId);
+    router.push(
+      !organizationId ? '/creator' : target?.organizationType === 'agency' ? '/agency' : '/brand',
+    );
   };
 
   const renderNav = (compact: boolean) => (

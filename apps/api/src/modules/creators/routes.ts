@@ -163,6 +163,12 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
     );
   });
 
+  // ── Agency relationships where this org is the client ──
+  r.get('/:id/agency-relationships', async (req, res) => {
+    const { id } = parse(idParam, req.params);
+    send(req, res, 200, await agencies.clientRelationships(ctx, req, id));
+  });
+
   // ── Brands ──
   r.get('/:id/brands', async (req, res) => {
     const { id } = parse(idParam, req.params);

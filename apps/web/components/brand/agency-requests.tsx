@@ -2,9 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { AgencyRelationshipDto, NotificationDto } from '@clipx/contracts';
+import type { AgencyRelationshipDto } from '@clipx/contracts';
 import { Alert, Button, Card, Dialog, Skeleton, useToast } from '@clipx/ui';
-import { api, apiWithMeta } from '@/lib/api';
+import { api } from '@/lib/api';
 import {
   AGENCY_ACCESS_LIMITS,
   AGENCY_ACCESS_SUMMARY,
@@ -15,53 +15,9 @@ import {
   when,
 } from './common';
 
-interface ActivityItem {
-  id: string;
-  entityType: string;
-  entityId: string;
-}
-
-const MAX_RELATIONSHIPS = 50;
-
-/**
- * The API has no "list agency relationships of a client organization" endpoint, so the ids are
- * collected from what exists: the organization's activity feed (every relationship change writes
- * an audit row for both organizations) and this user's agency invitation notifications. Each id
- * is then read through GET /agency-relationships/:id, which re-checks access.
- */
+/** Relationships where this organization is the client (GET /organizations/:id/agency-relationships). */
 async function loadClientRelationships(orgId: string): Promise<AgencyRelationshipDto[]> {
-  const ids = new Set<string>();
-  let cursor: string | null | undefined;
-  for (let page = 0; page < 3; page++) {
-    const { data, meta } = await apiWithMeta<ActivityItem[]>(
-      `/organizations/${orgId}/activity?limit=100${cursor ? `&cursor=${cursor}` : ''}`,
-    );
-    for (const a of data) if (a.entityType === 'agency_client') ids.add(a.entityId);
-    cursor = meta?.pagination?.nextCursor;
-    if (!cursor) break;
-  }
-  try {
-    const notes = await api<NotificationDto[]>('/notifications?limit=100');
-    for (const n of notes) {
-      const rel = n.data.relationshipId;
-      if (
-        n.type === 'agency_client_invitation' &&
-        n.data.clientOrganizationId === orgId &&
-        typeof rel === 'string'
-      )
-        ids.add(rel);
-    }
-  } catch {
-    // Notifications are a secondary source; the activity feed above is enough on its own.
-  }
-  const rels = await Promise.all(
-    [...ids]
-      .slice(0, MAX_RELATIONSHIPS)
-      .map((id) => api<AgencyRelationshipDto>(`/agency-relationships/${id}`).catch(() => null)),
-  );
-  return rels
-    .filter((r): r is AgencyRelationshipDto => !!r && r.client.id === orgId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return api<AgencyRelationshipDto[]>(`/organizations/${orgId}/agency-relationships`);
 }
 
 type Action = 'accept' | 'decline' | 'end';

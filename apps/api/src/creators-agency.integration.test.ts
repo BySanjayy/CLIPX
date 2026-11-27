@@ -429,3 +429,26 @@ describe('client invitation, acceptance and delegated access', () => {
     expect(await h.db.agencyClient.count({ where: { clientOrgId: other.orgId } })).toBe(0);
   });
 });
+
+describe('client-side relationship list (GET /organizations/:id/agency-relationships)', () => {
+  it('lists the client org relationships for its members only', async () => {
+    const agencyOrg = await org('List Agency', 'agency');
+    const clientOrg = await org('List Client', 'brand');
+    await agencyOrg.c
+      .post(
+        `${API}/agencies/${agencyOrg.orgId}/client-invitations`,
+        { clientOrganizationSlug: clientOrg.slug },
+        key(),
+      )
+      .expect(201);
+    const res = await clientOrg.c
+      .get(`/api/v1/organizations/${clientOrg.orgId}/agency-relationships`)
+      .expect(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toMatchObject({ status: 'invited', agency: { name: 'List Agency' } });
+    // The agency (not a member of the client org) cannot list the client's relationships.
+    await agencyOrg.c
+      .get(`/api/v1/organizations/${clientOrg.orgId}/agency-relationships`)
+      .expect(404);
+  });
+});

@@ -9,6 +9,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly fields: Record<string, string> = {},
+    /** Full error.details from the API (e.g. reason, currentVersion, retryAfterSeconds). */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -99,6 +101,7 @@ export async function apiWithMeta<T>(
       err?.code ?? 'INTERNAL_ERROR',
       err?.message ?? 'Something went wrong. Please try again.',
       (err?.details?.fields as Record<string, string> | undefined) ?? {},
+      err?.details ?? {},
     );
   }
   return { data: body.data, meta: body.meta };
