@@ -1,0 +1,144 @@
+/**
+ * Role and permission catalog (MS §11). Pure data, shared by API (enforcement)
+ * and web (display only; frontend hiding is never the control).
+ *
+ * Platform roles are global. Organization roles apply only inside one
+ * organization (tenant). "Guest" is the unauthenticated state, not a stored role.
+ */
+export const PLATFORM_ROLES = [
+  'creator',
+  'support_agent',
+  'finance_admin',
+  'risk_reviewer',
+  'platform_admin',
+  'super_admin',
+] as const;
+export type PlatformRole = (typeof PLATFORM_ROLES)[number];
+
+export const ORG_ROLES = [
+  'brand_owner',
+  'brand_admin',
+  'brand_moderator',
+  'brand_analyst',
+  'brand_member',
+  'agency_owner',
+  'agency_manager',
+] as const;
+export type OrgRole = (typeof ORG_ROLES)[number];
+
+export const ORG_TYPES = ['brand', 'agency'] as const;
+export type OrgType = (typeof ORG_TYPES)[number];
+
+/** Which org roles are valid for each organization type. */
+export const ORG_ROLES_BY_TYPE: Record<OrgType, readonly OrgRole[]> = {
+  brand: ['brand_owner', 'brand_admin', 'brand_moderator', 'brand_analyst', 'brand_member'],
+  agency: ['agency_owner', 'agency_manager', 'brand_moderator', 'brand_analyst', 'brand_member'],
+};
+
+export const ORG_PERMISSIONS = [
+  'org:read',
+  'org:update',
+  'org:delete',
+  'org:members:read',
+  'org:members:invite',
+  'org:members:manage',
+  'org:brands:manage',
+  'campaign:read',
+  'campaign:create',
+  'campaign:update',
+  'campaign:budget:update',
+  'campaign:publish',
+  'submission:read',
+  'submission:review',
+  'analytics:read',
+  'billing:read',
+  'billing:fund',
+  'agency:clients:manage',
+] as const;
+export type OrgPermission = (typeof ORG_PERMISSIONS)[number];
+
+export const PLATFORM_PERMISSIONS = [
+  'creator:self',
+  'admin:access',
+  'admin:users:read',
+  'admin:users:suspend',
+  'admin:orgs:read',
+  'admin:support:tickets',
+  'admin:audit:read',
+  'admin:flags:manage',
+  'admin:settings:manage',
+  'admin:roles:manage',
+  'risk:review',
+  'kyc:documents:reveal',
+  'finance:ledger:read',
+  'finance:adjustment:propose',
+  'finance:adjustment:approve',
+  'finance:payout:approve',
+] as const;
+export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
+
+export type Permission = OrgPermission | PlatformPermission;
+
+const ORG_READ: OrgPermission[] = ['org:read', 'campaign:read', 'submission:read'];
+
+export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
+  brand_owner: [...ORG_PERMISSIONS],
+  brand_admin: ORG_PERMISSIONS.filter((p) => p !== 'org:delete'),
+  // A moderator reviews content but cannot move money or change budgets.
+  brand_moderator: [...ORG_READ, 'submission:review', 'org:members:read'],
+  // An analyst reads data but cannot modify campaign budgets.
+  brand_analyst: [...ORG_READ, 'analytics:read', 'billing:read'],
+  brand_member: [...ORG_READ],
+  agency_owner: [...ORG_PERMISSIONS],
+  agency_manager: [
+    ...ORG_READ,
+    'org:members:read',
+    'campaign:create',
+    'campaign:update',
+    'campaign:publish',
+    'submission:review',
+    'analytics:read',
+    'agency:clients:manage',
+  ],
+};
+
+export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformRole, readonly PlatformPermission[]> = {
+  creator: ['creator:self'],
+  // Support cannot reveal encrypted identity documents.
+  support_agent: ['admin:access', 'admin:users:read', 'admin:orgs:read', 'admin:support:tickets'],
+  // Finance can propose adjustments; approval requires a different approver (maker-checker).
+  finance_admin: [
+    'admin:access',
+    'finance:ledger:read',
+    'finance:adjustment:propose',
+    'finance:adjustment:approve',
+    'finance:payout:approve',
+  ],
+  risk_reviewer: ['admin:access', 'admin:users:read', 'risk:review', 'kyc:documents:reveal'],
+  platform_admin: [
+    'admin:access',
+    'admin:users:read',
+    'admin:users:suspend',
+    'admin:orgs:read',
+    'admin:support:tickets',
+    'admin:audit:read',
+    'admin:flags:manage',
+    'admin:settings:manage',
+  ],
+  super_admin: [...PLATFORM_PERMISSIONS],
+};
+
+/** Platform roles that must use stronger authentication (MS §11). Enforced from Phase 4 hardening; flagged now. */
+export const PRIVILEGED_PLATFORM_ROLES: readonly PlatformRole[] = [
+  'support_agent',
+  'finance_admin',
+  'risk_reviewer',
+  'platform_admin',
+  'super_admin',
+];
+
+/** Actions that require maker-checker (two distinct people). MS §11, §43. */
+export const MAKER_CHECKER_PERMISSIONS: readonly PlatformPermission[] = [
+  'finance:adjustment:approve',
+  'finance:payout:approve',
+];

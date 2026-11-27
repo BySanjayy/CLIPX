@@ -105,3 +105,21 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 
 ## D-009 execution record
 - 2026-11-27: `git init -b main` in `C:\Users\SEC\Desktop\Claude\Clipx`. Commit author = existing global git identity on this machine (not changed by Claude). No remote configured, nothing pushed. `.gitignore` verified with `git check-ignore` (env files, keys, node_modules, build/test output ignored; `.env.example` tracked).
+
+## D-015 — Local database without Docker (Phase 1 dev machine)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user chose "Portable Postgres, no admin" 2026-11-27
+- **Context:** Environment check at Phase 1 start: no Docker, no PostgreSQL, no Redis, WSL not installed, CPU virtualization disabled in firmware, shell not elevated. Docker Desktop is impossible on this machine as it stands.
+- **Decision:** Local dev and integration tests use real PostgreSQL binaries via the `embedded-postgres` npm package (runs as the user, data under `.local/pg`, git-ignored). `docker-compose.yml` (Postgres, Redis, MinIO, Mailpit) is still written for other machines and CI; GitHub Actions runs Postgres and Redis as service containers. Redis is optional locally in Phase 1: rate limiting uses an in-memory store when `REDIS_URL` is unset (single process only) and Redis when set. This is a local-environment substitution, not a stack change (MS §5 still governs production).
+- **Risk:** docker-compose.yml cannot be executed on this machine; it is verified in CI only.
+
+## D-016 — Pinned dependency versions (Phase 1)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (procedural, MS §5 "current compatible stable versions, pinned")
+- **Decision:** Exact versions pinned, no `^`/`~`; lockfile committed. Chosen stable lines (pre-release and brand-new majors avoided): pnpm 10.34.9, Turborepo 2.11.13, TypeScript 5.9.3 (TS 7 native compiler not yet assumed compatible with Next/Prisma tooling), Next.js 16.4.6, React 19.3.1, Tailwind CSS 4.3.5, Express 5.3.0, Zod 4.6.7, Prisma 7.10.1 (`prisma` CLI `latest` tag is an 8.0 RC, so 7.10.1 stable is used), Vitest 4.1.12, ESLint 9.39.5 (maintenance line, plugin compatibility), Playwright 1.65.1. Exact list lives in the package.json files.
+
+## D-017 — Product name and logo (placeholder)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user chose "CLIPX wordmark placeholder" 2026-11-27
+- **Decision:** Name stays CLIPX. An original SVG wordmark + emerald mark is created, clearly labeled PLACEHOLDER, rendered through a single `Logo` component in `@clipx/ui` so it can be swapped in one place. Brand name string lives in `@clipx/config`.
+
+## D-018 — Disk cleanup performed
+- **Date:** 2026-11-27 · **Status:** RECORD — user approved "Clear npm cache + Temp"
+- **Action:** `npm cache clean --force` and deletion of files older than 1 day in the user Temp folder (excluding Claude's session folder). Free space on C: went from 7.5 GB to 12 GB. No other deletions.

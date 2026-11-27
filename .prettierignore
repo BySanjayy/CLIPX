@@ -1,0 +1,9 @@
+docs/
+pnpm-lock.yaml
+**/generated/**
+**/migrations/**
+.next/
+dist/
+coverage/
+storybook-static/
+.local/

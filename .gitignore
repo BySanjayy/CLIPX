@@ -50,3 +50,10 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Local embedded PostgreSQL data and generated clients (D-015)
+.local/
+**/generated/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts

@@ -1,0 +1,38 @@
+{
+  "name": "clipx",
+  "private": true,
+  "description": "CLIPX creator rewards marketplace (LIMAT) — monorepo root",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.12 <23"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:integration": "pnpm --filter @clipx/api test:integration",
+    "test:e2e": "pnpm --filter @clipx/web test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:start": "node scripts/dev-db.mjs",
+    "db:generate": "pnpm --filter @clipx/database generate",
+    "db:migrate": "pnpm --filter @clipx/database migrate:deploy",
+    "db:migrate:dev": "pnpm --filter @clipx/database migrate:dev",
+    "db:seed": "pnpm --filter @clipx/database seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.7",
+    "eslint": "9.39.5",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "turbo": "2.11.13",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/engines", "prisma", "esbuild", "embedded-postgres", "@embedded-postgres/windows-x64"]
+  }
+}

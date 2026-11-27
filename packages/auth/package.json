@@ -1,0 +1,14 @@
+{
+  "name": "@clipx/auth",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": { "@clipx/contracts": "workspace:*", "@node-rs/argon2": "2.2.2", "jose": "6.2.18" },
+  "devDependencies": { "vitest": "4.1.12" }
+}
