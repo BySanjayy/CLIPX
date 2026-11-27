@@ -1,0 +1,2266 @@
+openapi: 3.1.0
+info:
+  title: CLIPX API
+  version: 0.1.0-planning
+  summary: Creator rewards marketplace API (India-first, INR).
+  description: |
+    Phase 1 planning contract. NOTHING IS IMPLEMENTED.
+    Source of truth is docs/MASTER_SPECIFICATION.md (MS). Conventions are in docs/API_DESIGN.md.
+
+    * Phase 1 operations carry `x-clipx-status: specified` and full schemas.
+    * Phase 1 operations whose design depends on an open decision carry `x-clipx-status: planned`.
+    * Later-phase operations carry `x-clipx-phase: N` and `x-clipx-status: planned` and intentionally
+      have no detailed schemas (to be specified in their phase).
+    * Items marked [P] in descriptions are proposals where the spec is silent (decision needed).
+
+    Money: integer paise serialized as decimal strings (D-012). Envelopes: MS §30.
+    Errors: MS §30, §39. Idempotency: MS §37, §39. Auth: MS §11, §31.
+servers:
+  - url: /api/v1
+    description: Versioned API base path (MS §30)
+tags:
+  - {name: Health, description: "Operational endpoints (MS §50)"}
+  - {name: Auth, description: "Authentication (MS §31)"}
+  - {name: Me, description: "Current user, permissions, workspaces (MS §31)"}
+  - {name: Organizations, description: "Organizations, members, invitations, brands (MS §34)"}
+  - {name: Agencies, description: "Agency tools (MS §34)"}
+  - {name: Creators, description: "Creator API (MS §32)"}
+  - {name: Social, description: "Social accounts and content (MS §33)"}
+  - {name: Campaigns, description: "Campaigns (MS §35)"}
+  - {name: Applications, description: "Applications (MS §36)"}
+  - {name: Submissions, description: "Submissions (MS §36)"}
+  - {name: Payments, description: "Payments and invoices (MS §37)"}
+  - {name: Wallet, description: "Wallet and withdrawals (MS §37)"}
+  - {name: Settlement, description: "Settlement rounds (MS §37)"}
+  - {name: Webhooks, description: "Provider webhooks (MS §37)"}
+  - {name: Notifications, description: "Notifications (MS §41)"}
+  - {name: Admin, description: "Administration (MS §38)"}
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+
+paths:
+  # ---------------------------------------------------------------- Health (Phase 1)
+  /health/live:
+    servers:
+      - url: /
+        description: "[P] Mounted at root, outside the version prefix (decision needed)"
+    get:
+      operationId: healthLive
+      summary: Liveness probe
+      tags: [Health]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Process is alive.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthStatus"}
+  /health/ready:
+    servers:
+      - url: /
+        description: "[P] Mounted at root, outside the version prefix (decision needed)"
+    get:
+      operationId: healthReady
+      summary: Readiness probe
+      description: Public response is minimal. Detailed internal health is protected (MS §50).
+      tags: [Health]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Dependencies (database, Redis) reachable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthStatus"}
+        "503":
+          description: Not ready.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthStatus"}
+
+  # ---------------------------------------------------------------- Auth (Phase 1)
+  /auth/register:
+    post:
+      operationId: authRegister
+      summary: Register with email and password
+      description: |
+        Fields from MS §12 Step 1 (name, email, country, optional phone, acceptance of terms).
+        [P] Always returns 202 with a generic body to reduce account enumeration (MS §31); an email
+        is sent either to verify the new account or to notify the existing owner. Rate-limited.
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/RequestIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RegisterRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/GenericAccepted"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "500": {$ref: "#/components/responses/InternalError"}
+  /auth/login:
+    post:
+      operationId: authLogin
+      summary: Log in with email and password
+      description: |
+        Sets HttpOnly Secure SameSite access and refresh cookies (MS §11). Generic INVALID_CREDENTIALS
+        error for any credential failure (MS §31). If 2FA is enabled, returns twoFactorRequired=true and
+        no full session until /auth/2fa/verify succeeds [P]. Rate-limited (MS §31).
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LoginRequest"}
+      responses:
+        "200":
+          description: Logged in (cookies set) or 2FA challenge required.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LoginResponse"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/logout:
+    post:
+      operationId: authLogout
+      summary: Revoke the current session
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "204": {$ref: "#/components/responses/NoContentClearsCookies"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /auth/logout-all:
+    post:
+      operationId: authLogoutAll
+      summary: Revoke all sessions of the current user
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "204": {$ref: "#/components/responses/NoContentClearsCookies"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /auth/refresh:
+    post:
+      operationId: authRefresh
+      summary: Rotate refresh token and issue a new access token
+      description: |
+        Refresh token is single-use and rotated on every call. Presenting an already-rotated token
+        revokes the whole session family (MS §31) and returns 401 SESSION_REVOKED [P].
+      tags: [Auth]
+      security:
+        - refreshCookie: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: Tokens rotated.
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/SessionTokensInfo"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/email/verification/request:
+    post:
+      operationId: authEmailVerificationRequest
+      summary: Send (or resend) an email verification link
+      description: Authenticated users need no body; unauthenticated callers supply email [P]. Generic 202. Rate-limited.
+      tags: [Auth]
+      security: [{}, {cookieAuth: []}, {bearerAuth: []}]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                email: {$ref: "#/components/schemas/Email"}
+      responses:
+        "202": {$ref: "#/components/responses/GenericAccepted"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/email/verification/confirm:
+    post:
+      operationId: authEmailVerificationConfirm
+      summary: Confirm email ownership with a single-use token
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TokenRequest"}
+      responses:
+        "200":
+          description: Email verified.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [emailVerified]
+                        properties:
+                          emailVerified: {type: boolean, const: true}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/phone/otp/request:
+    post:
+      operationId: authPhoneOtpRequest
+      summary: Request phone OTP
+      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03). Schema pending provider decision.
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+      x-clipx-feature-flag: phone_otp
+  /auth/phone/otp/verify:
+    post:
+      operationId: authPhoneOtpVerify
+      summary: Verify phone OTP
+      description: FEATURE_GATED until an approved OTP provider is configured (MS §11, REQ-31.03).
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+      x-clipx-feature-flag: phone_otp
+  /auth/password/forgot:
+    post:
+      operationId: authPasswordForgot
+      summary: Start password reset
+      description: Always 202 with a generic body (MS §31 anti-enumeration). Rate-limited.
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {$ref: "#/components/schemas/Email"}
+      responses:
+        "202": {$ref: "#/components/responses/GenericAccepted"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/password/reset:
+    post:
+      operationId: authPasswordReset
+      summary: Reset password with a single-use token
+      description: "[P] Successful reset revokes all existing sessions of the user."
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, newPassword]
+              properties:
+                token: {type: string, minLength: 16, maxLength: 512}
+                newPassword: {$ref: "#/components/schemas/Password"}
+      responses:
+        "204": {description: Password reset.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/password/change:
+    post:
+      operationId: authPasswordChange
+      summary: Change password (current password required)
+      description: "[P] Revokes all other sessions of the user."
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: {type: string, minLength: 1, maxLength: 128}
+                newPassword: {$ref: "#/components/schemas/Password"}
+      responses:
+        "204": {description: Password changed.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/google/start:
+    get:
+      operationId: authGoogleStart
+      summary: Begin Google sign-in
+      description: Redirects to Google with a validated state parameter and PKCE (MS §18 pattern, MS §45 OAuth callback attacks).
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - name: returnTo
+          in: query
+          required: false
+          description: Relative in-app path only (open-redirect protection, MS §45).
+          schema: {type: string, pattern: "^/[^/\\\\].*$", maxLength: 512}
+      responses:
+        "302": {description: Redirect to Google authorization endpoint.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /auth/google/callback:
+    get:
+      operationId: authGoogleCallback
+      summary: Google OAuth callback
+      description: Validates single-use state, exchanges code with PKCE verifier, links or creates the account, sets cookies, redirects to the app.
+      tags: [Auth]
+      security: []
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - {name: code, in: query, required: false, schema: {type: string, maxLength: 2048}}
+        - {name: state, in: query, required: true, schema: {type: string, maxLength: 512}}
+        - {name: error, in: query, required: false, schema: {type: string, maxLength: 256}}
+      responses:
+        "302":
+          description: Redirect into the app (cookies set on success).
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /auth/2fa/setup:
+    post:
+      operationId: auth2faSetup
+      summary: Begin two-factor enrolment
+      description: Schema pending 2FA method decision (TOTP proposed). Mandatory for privileged administrators (MS §11).
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+  /auth/2fa/verify:
+    post:
+      operationId: auth2faVerify
+      summary: Verify a two-factor code (enrolment or login challenge)
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+  /auth/2fa/disable:
+    post:
+      operationId: auth2faDisable
+      summary: Disable two-factor authentication (re-authentication required)
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+  /auth/sessions:
+    get:
+      operationId: authSessionsList
+      summary: List the current user's sessions and devices
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Sessions.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/Session"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /auth/sessions/{sessionId}:
+    parameters:
+      - $ref: "#/components/parameters/SessionIdPath"
+    delete:
+      operationId: authSessionsRevoke
+      summary: Revoke one of the current user's sessions
+      tags: [Auth]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "204": {description: Session revoked.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+  # ---------------------------------------------------------------- Me (Phase 1)
+  /me:
+    get:
+      operationId: meGet
+      summary: Get the current user
+      tags: [Me]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/User"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    patch:
+      operationId: meUpdate
+      summary: Update the current user's basic profile
+      description: Email and phone changes are not accepted here (they require verification flows) [P].
+      tags: [Me]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UpdateMeRequest"}
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/User"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /me/permissions:
+    get:
+      operationId: mePermissions
+      summary: Effective roles and permissions in the active workspace
+      description: For UI gating only; the backend enforces permissions independently (MS §11).
+      tags: [Me]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Effective permissions.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/EffectivePermissions"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /me/workspaces:
+    get:
+      operationId: meWorkspaces
+      summary: List workspaces the current user can switch to
+      tags: [Me]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Workspaces.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/Workspace"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /me/workspaces/switch:
+    post:
+      operationId: meWorkspacesSwitch
+      summary: Switch the active workspace
+      description: Membership is re-validated server-side; path org IDs remain authoritative for authorization [P].
+      tags: [Me]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [workspaceId]
+              properties:
+                workspaceId: {$ref: "#/components/schemas/Id"}
+      responses:
+        "200":
+          description: Active workspace.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Workspace"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+
+  # ---------------------------------------------------------------- Organizations (Phase 1 basics)
+  /organizations:
+    post:
+      operationId: organizationsCreate
+      summary: Create an organization (caller becomes owner)
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateOrganizationRequest"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Organization"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+    get:
+      operationId: organizationsList
+      summary: List organizations the caller belongs to
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Organizations.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/Organization"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /organizations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+    get:
+      operationId: organizationsGet
+      summary: Get an organization
+      description: 404 if the caller is not a member (tenant isolation, MS §34) [P].
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "200":
+          description: Organization.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Organization"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    patch:
+      operationId: organizationsUpdate
+      summary: Update an organization
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: organization:update
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UpdateOrganizationRequest"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Organization"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /organizations/{id}/members:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+    get:
+      operationId: organizationMembersList
+      summary: List organization members
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: member:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Members.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/OrganizationMember"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /organizations/{id}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+    post:
+      operationId: organizationInvitationsCreate
+      summary: Invite a person to the organization
+      description: Secure expiring invitation token sent by email. Inviter cannot grant a role above their own [P].
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: member:invite
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateInvitationRequest"}
+      responses:
+        "201":
+          description: Invitation created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Invitation"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /organizations/{id}/members/{memberId}:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+      - $ref: "#/components/parameters/MemberIdPath"
+    patch:
+      operationId: organizationMembersUpdate
+      summary: Change a member's role
+      description: Cannot escalate above caller's role; cannot demote the last owner [P].
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: member:update_role
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role, expectedVersion]
+              properties:
+                role: {$ref: "#/components/schemas/OrganizationRole"}
+                expectedVersion: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: Updated member.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/OrganizationMember"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+    delete:
+      operationId: organizationMembersRemove
+      summary: Remove a member
+      description: Cannot remove the last owner [P]. Removal revokes the member's access to the workspace immediately.
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: member:remove
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "204": {description: Removed.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /invitations/{token}/accept:
+    parameters:
+      - $ref: "#/components/parameters/InvitationTokenPath"
+    post:
+      operationId: invitationsAccept
+      summary: Accept an organization invitation
+      description: "[P] Authenticated user's verified email must match the invited email."
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "200":
+          description: Membership created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/OrganizationMember"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /invitations/{token}/decline:
+    parameters:
+      - $ref: "#/components/parameters/InvitationTokenPath"
+    post:
+      operationId: invitationsDecline
+      summary: Decline an organization invitation
+      tags: [Organizations]
+      security: [{}, {cookieAuth: []}, {bearerAuth: []}]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      responses:
+        "204": {description: Declined.}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /organizations/{id}/brands:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+    get:
+      operationId: organizationBrandsList
+      summary: List brands of an organization
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: brand:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Brands.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/Brand"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    post:
+      operationId: organizationBrandsCreate
+      summary: Create a brand in an organization
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: brand:create
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrandInput"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Brand"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /organizations/{id}/brands/{brandId}:
+    parameters:
+      - $ref: "#/components/parameters/IdPath"
+      - $ref: "#/components/parameters/BrandIdPath"
+    patch:
+      operationId: organizationBrandsUpdate
+      summary: Update a brand
+      tags: [Organizations]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: brand:update
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrandUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Brand"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /organizations/{id}/dashboard:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization dashboard, tags: [Organizations], x-clipx-phase: 2, x-clipx-status: planned}
+  /organizations/{id}/analytics:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization analytics, tags: [Organizations], x-clipx-phase: 2, x-clipx-status: planned}
+  /organizations/{id}/activity:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization activity feed, tags: [Organizations], x-clipx-phase: 2, x-clipx-status: planned}
+  /agencies/{id}/clients:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Agency clients, tags: [Agencies], x-clipx-phase: 2, x-clipx-status: planned}
+  /agencies/{id}/client-invitations:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Invite an agency client, tags: [Agencies], x-clipx-phase: 2, x-clipx-status: planned}
+  /agencies/{id}/reports:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Agency client reports, tags: [Agencies], x-clipx-phase: 2, x-clipx-status: planned}
+  /agencies/{id}/analytics:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Agency cross-client analytics, tags: [Agencies], x-clipx-phase: 2, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Admin (Phase 1 subset specified)
+  /admin/dashboard:
+    get:
+      summary: Admin operations dashboard
+      description: Shell in Phase 1; metrics land in Phase 4 (REQ-38.01, REQ-43.01).
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: planned
+  /admin/users:
+    get:
+      operationId: adminUsersList
+      summary: Search users
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.user:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - {name: search, in: query, required: false, schema: {type: string, maxLength: 200}}
+        - {name: status, in: query, required: false, schema: {$ref: "#/components/schemas/UserStatus"}}
+      responses:
+        "200":
+          description: Users (PII masked according to admin role).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/AdminUser"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /admin/users/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get:
+      operationId: adminUsersGet
+      summary: Get a user
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.user:read
+      responses:
+        "200":
+          description: User.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/AdminUser"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /admin/users/{id}/suspend:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post:
+      operationId: adminUsersSuspend
+      summary: Suspend a user and revoke their sessions
+      description: Reason required and audited (MS §38).
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.user:suspend
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AdminReasonRequest"}
+      responses:
+        "200":
+          description: Suspended.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/AdminUser"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /admin/users/{id}/reactivate:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post:
+      operationId: adminUsersReactivate
+      summary: Reactivate a suspended user
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.user:reactivate
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AdminReasonRequest"}
+      responses:
+        "200":
+          description: Reactivated.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/AdminUser"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /admin/audit-logs:
+    get:
+      operationId: adminAuditLogsList
+      summary: Search audit logs (read-only)
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.audit_log:read
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - {name: actorUserId, in: query, required: false, schema: {$ref: "#/components/schemas/Id"}}
+        - {name: action, in: query, required: false, schema: {type: string, maxLength: 100}}
+        - {name: targetType, in: query, required: false, schema: {type: string, maxLength: 100}}
+        - {name: targetId, in: query, required: false, schema: {$ref: "#/components/schemas/Id"}}
+        - {name: from, in: query, required: false, schema: {type: string, format: date-time}}
+        - {name: to, in: query, required: false, schema: {type: string, format: date-time}}
+      responses:
+        "200":
+          description: Audit entries.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/AuditLogEntry"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /admin/settings:
+    get:
+      operationId: adminSettingsGet
+      summary: Get platform settings
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.settings:read
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/PlatformSetting"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    patch:
+      operationId: adminSettingsUpdate
+      summary: Update platform settings
+      description: |
+        Reason required. Financial settings are versioned and apply prospectively with an impact preview
+        (MS §43; Phase 3). Commercial values are test-only until approved (D-013).
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.settings:update
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason, changes]
+              properties:
+                reason: {$ref: "#/components/schemas/AdminReason"}
+                changes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [key, value, expectedVersion]
+                    properties:
+                      key: {type: string, pattern: "^[a-z][a-z0-9_.]{1,99}$"}
+                      value: {}
+                      expectedVersion: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: Updated settings.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/PlatformSetting"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /admin/feature-flags:
+    get:
+      operationId: adminFeatureFlagsList
+      summary: List feature flags
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.feature_flag:read
+      responses:
+        "200":
+          description: Flags.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/FeatureFlag"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /admin/feature-flags/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    patch:
+      operationId: adminFeatureFlagsUpdate
+      summary: Update a feature flag
+      description: Reason required. Real-money flags cannot be enabled until approvals are recorded (D-013) and need dual approval [P].
+      tags: [Admin]
+      x-clipx-phase: 1
+      x-clipx-status: specified
+      x-clipx-permission: admin.feature_flag:update
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, reason, expectedVersion]
+              properties:
+                enabled: {type: boolean}
+                reason: {$ref: "#/components/schemas/AdminReason"}
+                expectedVersion: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: Updated flag.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/FeatureFlag"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  # ---------------------------------------------------------------- Planned: Creators (MS §32)
+  /creators/me:
+    get: {summary: Get own creator profile, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+    patch: {summary: Update own creator profile, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/dashboard:
+    get: {summary: Creator dashboard, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/analytics:
+    get: {summary: Creator analytics, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/earnings:
+    get: {summary: Creator earnings summary, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/campaigns:
+    get: {summary: Joined campaigns, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/applications:
+    get: {summary: Own applications, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/submissions:
+    get: {summary: Own submissions, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/recommendations:
+    get: {summary: Recommended campaigns, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/bookmarks:
+    get: {summary: List bookmarks, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/bookmarks/{campaignId}:
+    parameters: [{$ref: "#/components/parameters/CampaignIdPath"}]
+    post: {summary: Bookmark a campaign, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+    delete: {summary: Remove a bookmark, tags: [Creators], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/{id}/public-profile:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Public creator profile, tags: [Creators], security: [], x-clipx-phase: 2, x-clipx-status: planned}
+  /creators/me/kyc:
+    get: {summary: KYC status, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+    post: {summary: Submit KYC, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+  /creators/me/kyc/resubmit:
+    post: {summary: Resubmit KYC, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+  /creators/me/payout-accounts:
+    get: {summary: List payout accounts, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+    post: {summary: Add payout account, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+  /creators/me/payout-accounts/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    delete: {summary: Remove payout account, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+  /creators/me/payout-accounts/{id}/set-default:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Set default payout account, tags: [Creators], x-clipx-phase: 4, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Social and content (MS §33)
+  /social-accounts:
+    get: {summary: List connected social accounts, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /social-accounts/{platform}/connect:
+    parameters: [{$ref: "#/components/parameters/PlatformPath"}]
+    post: {summary: Start social account OAuth connection, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /social-accounts/{platform}/callback:
+    parameters: [{$ref: "#/components/parameters/PlatformPath"}]
+    get: {summary: Social OAuth callback, tags: [Social], security: [], x-clipx-phase: 3, x-clipx-status: planned}
+  /social-accounts/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get social account, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+    delete: {summary: Disconnect social account, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /social-accounts/{id}/sync:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Enqueue social account sync, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /social-accounts/{id}/reconnect:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reconnect social account, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /content/resolve:
+    post: {summary: Resolve a content URL, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /content/verify-ownership:
+    post: {summary: Verify content ownership, tags: [Social], x-clipx-phase: 3, x-clipx-status: planned}
+  /content/estimate:
+    post: {summary: Hypothetical earnings estimate (clearly labelled), tags: [Social], x-clipx-phase: 2, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Campaigns (MS §35)
+  /campaigns:
+    get: {summary: Discover campaigns, tags: [Campaigns], security: [], x-clipx-phase: 2, x-clipx-status: planned}
+    post: {summary: Create campaign draft, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+    patch: {summary: Update campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+    delete: {summary: Delete eligible draft campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/by-slug/{slug}:
+    parameters: [{$ref: "#/components/parameters/SlugPath"}]
+    get: {summary: Get campaign by slug, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/submit-for-review:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Submit campaign for review, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/publish:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Publish campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/schedule:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Schedule campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/pause:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Pause campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/resume:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Resume campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/close-submissions:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Close campaign submissions, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/end:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: End campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/cancel:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Cancel campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/archive:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Archive campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/duplicate:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Duplicate campaign as draft, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/rules:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Current campaign rules, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/rule-versions:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign rule versions, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/assets:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: List campaign assets, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+    post: {summary: Upload campaign asset, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/assets/{assetId}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}, {$ref: "#/components/parameters/AssetIdPath"}]
+    delete: {summary: Delete campaign asset, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/analytics:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign analytics, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/budget:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign budget, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/budget-history:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign budget history, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/creators:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign creators, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/activity:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign activity, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/export:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Export campaign data, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/funding/quote:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Campaign funding quote, tags: [Campaigns], x-clipx-phase: 4, x-clipx-status: planned}
+  /campaigns/{id}/funding/order:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Create campaign funding order (Idempotency-Key required), tags: [Campaigns], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /campaigns/{id}/topups/quote:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Campaign top-up quote, tags: [Campaigns], x-clipx-phase: 4, x-clipx-status: planned}
+  /campaigns/{id}/topups/order:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Create campaign top-up order (Idempotency-Key required), tags: [Campaigns], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /campaigns/{id}/join:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Join campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/leave:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Leave campaign, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/membership:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Own campaign membership, tags: [Campaigns], x-clipx-phase: 2, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Applications and submissions (MS §36)
+  /campaigns/{id}/applications:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Apply to campaign, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+    get: {summary: List campaign applications, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+  /applications/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get application, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+  /applications/{id}/accept:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Accept application, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+  /applications/{id}/decline:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Decline application, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+  /applications/{id}/withdraw:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Withdraw application, tags: [Applications], x-clipx-phase: 2, x-clipx-status: planned}
+  /campaigns/{id}/submissions:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Submit content to campaign, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+    get: {summary: List campaign submissions, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions:
+    get: {summary: List submissions visible to caller, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get submission, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve submission (expectedVersion), tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reject submission (reasonCode), tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/request-clarification:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Request clarification on submission, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/withdraw:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Withdraw submission, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/report:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Report submission, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/comments:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: List submission comments, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+    post: {summary: Add submission comment, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/metrics:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Submission metric snapshots, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/reviews:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Submission reviews, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/history:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Submission status history, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/earnings:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Submission earnings, tags: [Submissions], x-clipx-phase: 3, x-clipx-status: planned}
+  /submissions/{id}/appeals:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Appeal submission decision, tags: [Submissions], x-clipx-phase: 4, x-clipx-status: planned}
+    get: {summary: List submission appeals, tags: [Submissions], x-clipx-phase: 4, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Payments, wallet, settlement (MS §37)
+  /payments/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get payment, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /organizations/{id}/payments:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization payments, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /organizations/{id}/transactions:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization transactions, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /organizations/{id}/invoices:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Organization invoices, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /invoices/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get invoice, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /invoices/{id}/download:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Download invoice, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned}
+  /payments/{id}/confirm:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Confirm payment (server verifies with provider), tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /payments/{id}/refund-requests:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Request a refund, tags: [Payments], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /wallet:
+    get: {summary: Wallet balances, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /wallet/transactions:
+    get: {summary: Wallet transactions, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /wallet/earnings:
+    get: {summary: Wallet earnings, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /wallet/holds:
+    get: {summary: Wallet holds, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /wallet/summary:
+    get: {summary: Wallet summary, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /withdrawals/quote:
+    post: {summary: Withdrawal quote, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /withdrawals:
+    post: {summary: Request withdrawal (Idempotency-Key required; reserves funds), tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+    get: {summary: List own withdrawals, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /withdrawals/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get withdrawal, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned}
+  /withdrawals/{id}/cancel:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Cancel withdrawal, tags: [Wallet], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /campaigns/{id}/settlement-rounds:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Campaign settlement rounds, tags: [Settlement], x-clipx-phase: 3, x-clipx-status: planned}
+  /settlement-rounds/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get settlement round, tags: [Settlement], x-clipx-phase: 3, x-clipx-status: planned}
+  /settlement-rounds/{id}/summary:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Settlement round summary, tags: [Settlement], x-clipx-phase: 3, x-clipx-status: planned}
+  /webhooks/razorpay/payments:
+    post: {summary: Razorpay payment webhook (signature verified; event-id dedupe), tags: [Webhooks], security: [{webhookSignature: []}], x-clipx-phase: 4, x-clipx-status: planned}
+  /webhooks/razorpay/payouts:
+    post: {summary: Razorpay payout webhook (signature verified; event-id dedupe), tags: [Webhooks], security: [{webhookSignature: []}], x-clipx-phase: 4, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Notifications (MS §41)
+  /notifications:
+    get: {summary: List notifications, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+  /notifications/unread-count:
+    get: {summary: Unread notification count, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+  /notifications/{id}/read:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Mark notification read, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+  /notifications/read-all:
+    post: {summary: Mark all notifications read, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+  /notifications/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    delete: {summary: Delete notification, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+  /notification-preferences:
+    get: {summary: Get notification preferences, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+    patch: {summary: Update notification preferences, tags: [Notifications], x-clipx-phase: 2, x-clipx-status: planned}
+
+  # ---------------------------------------------------------------- Planned: Admin (MS §38)
+  /admin/campaigns:
+    get: {summary: Admin campaign queue, tags: [Admin], x-clipx-phase: 2, x-clipx-status: planned}
+  /admin/campaigns/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve campaign, tags: [Admin], x-clipx-phase: 2, x-clipx-status: planned}
+  /admin/campaigns/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reject campaign, tags: [Admin], x-clipx-phase: 2, x-clipx-status: planned}
+  /admin/campaigns/{id}/suspend:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Suspend campaign, tags: [Admin], x-clipx-phase: 2, x-clipx-status: planned}
+  /admin/kyc:
+    get: {summary: KYC review queue, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/kyc/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve KYC, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/kyc/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reject KYC, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/fraud-cases:
+    get: {summary: List fraud cases, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/fraud-cases/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get fraud case, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/fraud-cases/{id}/assign:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Assign fraud case, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/fraud-cases/{id}/resolve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Resolve fraud case, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/payout-holds:
+    get: {summary: List payout holds, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/payout-holds/{id}/release:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Release payout hold, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: proposed}
+  /admin/payout-holds/{id}/resolve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Resolve payout hold, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: proposed}
+  /admin/withdrawals:
+    get: {summary: Withdrawal review queue, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/withdrawals/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve withdrawal, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: proposed}
+  /admin/withdrawals/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reject withdrawal, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /admin/withdrawals/{id}/reconcile:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reconcile withdrawal with provider, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /admin/refunds:
+    get: {summary: Refund review queue, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/refunds/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve refund, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: proposed}
+  /admin/refunds/{id}/reject:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reject refund, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required}
+  /admin/ledger/accounts:
+    get: {summary: Ledger accounts, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/ledger/transactions:
+    get: {summary: Ledger transactions, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/ledger/transactions/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Ledger transaction with entries, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/ledger/adjustment-requests:
+    post: {summary: Request compensating ledger adjustment (maker), tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: required}
+  /admin/ledger/adjustment-requests/{id}/approve:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Approve ledger adjustment (checker must differ from maker), tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned, x-clipx-idempotency: required, x-clipx-maker-checker: required}
+  /admin/reconciliation:
+    get: {summary: Reconciliation results, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/reconciliation/run:
+    post: {summary: Trigger reconciliation run, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/revenue:
+    get: {summary: Platform revenue, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/reports:
+    get: {summary: Admin reports, tags: [Admin], x-clipx-phase: 4, x-clipx-status: planned}
+  /admin/webhooks:
+    get: {summary: Webhook events, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/webhooks/{id}/reprocess:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Reprocess webhook event, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/jobs:
+    get: {summary: Background jobs, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/jobs/{id}:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    get: {summary: Get background job, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+  /admin/jobs/{id}/retry:
+    parameters: [{$ref: "#/components/parameters/IdPath"}]
+    post: {summary: Retry background job, tags: [Admin], x-clipx-phase: 3, x-clipx-status: planned}
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: clipx_at
+      description: |
+        [P] Short-lived access token in an HttpOnly, Secure, SameSite cookie (MS §11). Cookie name, token
+        format and TTL are decisions pending. Cookie-authenticated mutations also require the
+        X-CSRF-Token header (MS §11, §45).
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: clipx_rt
+      description: "[P] Rotating refresh token cookie, scoped to /api/v1/auth/refresh (MS §11, §31)."
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "[P] For non-browser clients only; support in v1 is a pending decision."
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: X-Razorpay-Signature
+      description: Provider HMAC signature verified against the raw body (MS §25, §39 INVALID_WEBHOOK_SIGNATURE). Header name per provider documentation; confirm at integration time.
+
+  headers:
+    SetAuthCookies:
+      description: Sets or clears auth cookies (HttpOnly, Secure, SameSite) and the readable CSRF cookie [P].
+      schema: {type: string}
+    RequestId:
+      description: "[P] Correlation ID echoed from meta.requestId."
+      schema: {type: string}
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema: {type: integer, minimum: 0}
+
+  parameters:
+    RequestIdHeader:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: "[P] Optional client correlation ID; replaced by the server if invalid."
+      schema: {type: string, pattern: "^[A-Za-z0-9_-]{8,64}$"}
+    CsrfHeader:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: "[P] Required for cookie-authenticated mutations (double-submit token). Not used with bearer auth."
+      schema: {type: string, minLength: 16, maxLength: 256}
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Same key + same payload returns the previous result; different payload returns 409 IDEMPOTENCY_CONFLICT (MS §39).
+      schema: {$ref: "#/components/schemas/IdempotencyKey"}
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Required for money-moving operations (MS §37, §39).
+      schema: {$ref: "#/components/schemas/IdempotencyKey"}
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: "Page size. Default 24 (MS §35 example); [P] max 100."
+      schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from meta.pagination.nextCursor (MS §35).
+      schema: {type: string, maxLength: 1024}
+    IdPath:
+      {name: id, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    SessionIdPath:
+      {name: sessionId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    MemberIdPath:
+      {name: memberId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    BrandIdPath:
+      {name: brandId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    CampaignIdPath:
+      {name: campaignId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    AssetIdPath:
+      {name: assetId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    SlugPath:
+      {name: slug, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", maxLength: 120}}
+    PlatformPath:
+      name: platform
+      in: path
+      required: true
+      description: Lower- or upper-case form is a pending decision; spec enum examples use YOUTUBE, INSTAGRAM.
+      schema: {type: string, maxLength: 32}
+    InvitationTokenPath:
+      {name: token, in: path, required: true, schema: {type: string, minLength: 16, maxLength: 512}}
+
+  responses:
+    GenericAccepted:
+      description: Accepted. Generic response that does not reveal whether an account exists.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [accepted]
+                    properties:
+                      accepted: {type: boolean, const: true}
+    NoContentClearsCookies:
+      description: Done. Auth cookies cleared.
+      headers:
+        Set-Cookie: {$ref: "#/components/headers/SetAuthCookies"}
+    BadRequest:
+      description: Invalid request (VALIDATION_FAILED and similar).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    Unauthorized:
+      description: Authentication required or failed (AUTH_REQUIRED, INVALID_CREDENTIALS).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    Forbidden:
+      description: Permission denied (PERMISSION_DENIED, ACCOUNT_SUSPENDED, ORGANIZATION_ACCESS_DENIED, CSRF_TOKEN_INVALID).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    NotFound:
+      description: Resource unavailable or not found.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    Conflict:
+      description: State conflict or duplicate operation (incl. IDEMPOTENCY_CONFLICT, version conflicts).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    Unprocessable:
+      description: Business validation failure.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After: {$ref: "#/components/headers/RetryAfter"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    InternalError:
+      description: Unexpected internal failure. Never includes stack traces or secrets (MS §30).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    ServiceUnavailable:
+      description: Temporary service unavailability.
+      headers:
+        Retry-After: {$ref: "#/components/headers/RetryAfter"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  schemas:
+    # ---------- primitives
+    Id:
+      type: string
+      description: "Opaque identifier. Format pending decision ([P] prefixed ULID)."
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9_-]+$"
+    Timestamp:
+      type: string
+      format: date-time
+      description: ISO-8601 UTC.
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+    Password:
+      type: string
+      description: "[P] Policy pending decision; minimum 12 characters, checked against breached-password list."
+      minLength: 12
+      maxLength: 128
+    CountryCode:
+      type: string
+      description: ISO 3166-1 alpha-2.
+      pattern: "^[A-Z]{2}$"
+    PhoneE164:
+      type: string
+      description: E.164; India-standard numbers supported (MS §46).
+      pattern: "^\\+[1-9][0-9]{6,14}$"
+    IdempotencyKey:
+      type: string
+      description: "[P] Client-generated (UUID recommended)."
+      minLength: 8
+      maxLength: 128
+      pattern: "^[A-Za-z0-9_.:-]+$"
+    Money:
+      type: string
+      description: Integer amount in minor units (paise for INR) as a decimal string (D-012, MS §35). Never a float.
+      pattern: "^-?[0-9]+$"
+      examples: ["5000000"]
+    Currency:
+      type: string
+      description: ISO-4217 code. INR initially (MS §46).
+      pattern: "^[A-Z]{3}$"
+      examples: [INR]
+    MoneyAmount:
+      type: object
+      additionalProperties: false
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: {$ref: "#/components/schemas/Money"}
+        currency: {$ref: "#/components/schemas/Currency"}
+
+    # ---------- envelopes
+    ResponseMeta:
+      type: object
+      required: [requestId, timestamp]
+      properties:
+        requestId: {type: string, examples: [req_01]}
+        timestamp: {$ref: "#/components/schemas/Timestamp"}
+    SuccessEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: {type: boolean, const: true}
+        data: {}
+        meta: {$ref: "#/components/schemas/ResponseMeta"}
+    PaginationMeta:
+      type: object
+      description: "[P] Shape pending decision. Cursor pagination with stable sort and unique tie-breaker (MS §35)."
+      required: [limit, nextCursor, hasMore]
+      properties:
+        limit: {type: integer, minimum: 1}
+        nextCursor: {type: [string, "null"]}
+        hasMore: {type: boolean}
+    PaginatedEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success: {type: boolean, const: true}
+        data: {type: array}
+        meta:
+          allOf:
+            - $ref: "#/components/schemas/ResponseMeta"
+            - type: object
+              required: [pagination]
+              properties:
+                pagination: {$ref: "#/components/schemas/PaginationMeta"}
+    ErrorCode:
+      type: string
+      description: |
+        Stable machine-readable codes. Values from MS §39 plus [P] generic codes (VALIDATION_FAILED and
+        following) that are not in the spec and need approval. Codes are append-only.
+      enum:
+        - AUTH_REQUIRED
+        - INVALID_CREDENTIALS
+        - PERMISSION_DENIED
+        - ACCOUNT_SUSPENDED
+        - ORGANIZATION_ACCESS_DENIED
+        - CAMPAIGN_NOT_ACTIVE
+        - CAMPAIGN_NOT_FUNDED
+        - CAMPAIGN_BUDGET_EXHAUSTED
+        - CAMPAIGN_VERSION_CONFLICT
+        - ALREADY_JOINED
+        - APPLICATION_REQUIRED
+        - CREATOR_NOT_ELIGIBLE
+        - UNSUPPORTED_PLATFORM
+        - INVALID_CONTENT_URL
+        - SOCIAL_ACCOUNT_NOT_CONNECTED
+        - SOCIAL_OWNERSHIP_MISMATCH
+        - SOCIAL_METRICS_UNAVAILABLE
+        - SUBMISSION_WINDOW_EXPIRED
+        - DUPLICATE_SUBMISSION
+        - INVALID_SUBMISSION_TRANSITION
+        - INSUFFICIENT_AVAILABLE_BALANCE
+        - KYC_REQUIRED
+        - PAYOUT_ACCOUNT_UNVERIFIED
+        - PAYOUT_ON_HOLD
+        - WITHDRAWAL_ALREADY_PROCESSED
+        - PAYMENT_AMOUNT_MISMATCH
+        - INVALID_WEBHOOK_SIGNATURE
+        - IDEMPOTENCY_CONFLICT
+        - PROVIDER_UNAVAILABLE
+        - VALIDATION_FAILED
+        - NOT_FOUND
+        - CONFLICT
+        - RATE_LIMITED
+        - CSRF_TOKEN_INVALID
+        - EMAIL_NOT_VERIFIED
+        - TWO_FACTOR_REQUIRED
+        - SESSION_REVOKED
+        - TOKEN_INVALID_OR_EXPIRED
+        - IDEMPOTENCY_KEY_REQUIRED
+        - IDEMPOTENCY_IN_PROGRESS
+        - FEATURE_DISABLED
+        - MAINTENANCE_MODE
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+    ErrorEnvelope:
+      type: object
+      required: [success, error]
+      properties:
+        success: {type: boolean, const: false}
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: {$ref: "#/components/schemas/ErrorCode"}
+            message: {type: string, description: User-safe message. No stack traces or secrets.}
+            details:
+              type: object
+              description: "[P] Optional structured details; for validation errors `fields`."
+              properties:
+                fields:
+                  type: array
+                  items:
+                    type: object
+                    required: [path, issue]
+                    properties:
+                      path: {type: string}
+                      issue: {type: string}
+            requestId: {type: string}
+      examples:
+        - success: false
+          error:
+            code: CAMPAIGN_BUDGET_EXHAUSTED
+            message: This campaign has no remaining reward budget.
+            details: {}
+            requestId: req_01
+
+    # ---------- health
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok, degraded, unavailable]}
+
+    # ---------- auth
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [name, email, password, country, acceptTerms]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        email: {$ref: "#/components/schemas/Email"}
+        password: {$ref: "#/components/schemas/Password"}
+        country: {$ref: "#/components/schemas/CountryCode"}
+        phone: {$ref: "#/components/schemas/PhoneE164"}
+        acceptTerms:
+          type: boolean
+          const: true
+          description: Acceptance of relevant terms (MS §12). Accepted document versions are recorded server-side [P].
+        intendedRole:
+          type: string
+          enum: [CREATOR, BRAND]
+          description: "[P] Routing hint from /register/creator or /register/brand (MS §9). Does not grant permissions."
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: {$ref: "#/components/schemas/Email"}
+        password: {type: string, minLength: 1, maxLength: 128}
+    LoginResponse:
+      allOf:
+        - $ref: "#/components/schemas/SuccessEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [twoFactorRequired]
+              properties:
+                twoFactorRequired: {type: boolean}
+                user: {$ref: "#/components/schemas/User"}
+                session: {$ref: "#/components/schemas/SessionTokensInfo"}
+    SessionTokensInfo:
+      type: object
+      description: Token values are never returned in the body for browser clients; only expiry metadata [P].
+      required: [accessTokenExpiresAt]
+      properties:
+        accessTokenExpiresAt: {$ref: "#/components/schemas/Timestamp"}
+        refreshExpiresAt: {$ref: "#/components/schemas/Timestamp"}
+    TokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string, minLength: 16, maxLength: 512}
+    Session:
+      type: object
+      required: [id, createdAt, lastSeenAt, current]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        lastSeenAt: {$ref: "#/components/schemas/Timestamp"}
+        current: {type: boolean}
+        userAgent: {type: string, maxLength: 512}
+        deviceLabel: {type: string, maxLength: 120}
+        ipApprox: {type: string, description: "[P] Coarse location or truncated IP only (PII minimization, MS §45)."}
+
+    # ---------- users
+    UserStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED, PENDING_DELETION]
+      description: "[P] PENDING_DELETION supports account deletion requests (MS §45)."
+    User:
+      type: object
+      required: [id, name, email, emailVerified, status, createdAt]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        email: {$ref: "#/components/schemas/Email"}
+        emailVerified: {type: boolean}
+        phone: {type: [string, "null"], description: "Masked except to the owner [P]."}
+        phoneVerified: {type: boolean}
+        country: {$ref: "#/components/schemas/CountryCode"}
+        twoFactorEnabled: {type: boolean}
+        status: {$ref: "#/components/schemas/UserStatus"}
+        hasCreatorProfile: {type: boolean}
+        preferredTheme: {type: string, enum: [SYSTEM, LIGHT, DARK], description: "Persisted per account (D-007)."}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        country: {$ref: "#/components/schemas/CountryCode"}
+        preferredTheme: {type: string, enum: [SYSTEM, LIGHT, DARK]}
+    AdminUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            platformRoles:
+              type: array
+              items: {$ref: "#/components/schemas/PlatformRole"}
+            lastLoginAt: {type: [string, "null"], format: date-time}
+            suspendedAt: {type: [string, "null"], format: date-time}
+            suspensionReason: {type: [string, "null"]}
+
+    # ---------- roles and permissions
+    PlatformRole:
+      type: string
+      description: Platform-scoped roles from MS §11 (see PERMISSIONS_MATRIX.md).
+      enum: [CREATOR, SUPPORT_AGENT, FINANCE_ADMINISTRATOR, RISK_REVIEWER, PLATFORM_ADMINISTRATOR, SUPER_ADMINISTRATOR]
+    OrganizationRole:
+      type: string
+      description: Organization-scoped roles from MS §11. Brand roles apply to brand organizations, agency roles to agency organizations [P].
+      enum: [BRAND_OWNER, BRAND_ADMINISTRATOR, BRAND_MODERATOR, BRAND_ANALYST, BRAND_MEMBER, AGENCY_OWNER, AGENCY_MANAGER]
+    Permission:
+      type: string
+      description: "resource:action permission string (see PERMISSIONS_MATRIX.md)."
+      pattern: "^[a-z][a-z_.]*:[a-z_]+$"
+    EffectivePermissions:
+      type: object
+      required: [workspaceId, platformRoles, permissions]
+      properties:
+        workspaceId: {$ref: "#/components/schemas/Id"}
+        organizationId: {type: [string, "null"]}
+        platformRoles:
+          type: array
+          items: {$ref: "#/components/schemas/PlatformRole"}
+        organizationRole:
+          oneOf:
+            - $ref: "#/components/schemas/OrganizationRole"
+            - type: "null"
+        permissions:
+          type: array
+          items: {$ref: "#/components/schemas/Permission"}
+    Workspace:
+      type: object
+      required: [id, type, name, active]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        type: {type: string, enum: [CREATOR, ORGANIZATION, ADMIN], description: "[P] Workspace kinds."}
+        name: {type: string}
+        organizationId: {type: [string, "null"]}
+        organizationType:
+          oneOf:
+            - $ref: "#/components/schemas/OrganizationType"
+            - type: "null"
+        role:
+          oneOf:
+            - $ref: "#/components/schemas/OrganizationRole"
+            - type: "null"
+        active: {type: boolean}
+
+    # ---------- organizations
+    OrganizationType:
+      type: string
+      enum: [BRAND, AGENCY]
+      description: "[P] Explicit type field is not specified in MS §29; decision needed."
+    Organization:
+      type: object
+      required: [id, name, type, createdAt, version]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        type: {$ref: "#/components/schemas/OrganizationType"}
+        websiteUrl: {type: [string, "null"], format: uri}
+        callerRole: {$ref: "#/components/schemas/OrganizationRole"}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        version: {type: integer, minimum: 0}
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type]
+      properties:
+        name: {type: string, minLength: 2, maxLength: 120}
+        type: {$ref: "#/components/schemas/OrganizationType"}
+        websiteUrl: {type: string, format: uri, maxLength: 2048}
+    UpdateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      minProperties: 2
+      properties:
+        name: {type: string, minLength: 2, maxLength: 120}
+        websiteUrl: {type: [string, "null"], format: uri, maxLength: 2048}
+        expectedVersion: {type: integer, minimum: 0}
+    OrganizationMember:
+      type: object
+      required: [id, userId, name, role, joinedAt, version]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        userId: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        email: {type: string, description: "Visible to owners/admins only [P]."}
+        role: {$ref: "#/components/schemas/OrganizationRole"}
+        joinedAt: {$ref: "#/components/schemas/Timestamp"}
+        version: {type: integer, minimum: 0}
+    CreateInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [email, role]
+      properties:
+        email: {$ref: "#/components/schemas/Email"}
+        role: {$ref: "#/components/schemas/OrganizationRole"}
+    Invitation:
+      type: object
+      required: [id, organizationId, email, role, status, expiresAt]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        organizationId: {$ref: "#/components/schemas/Id"}
+        email: {$ref: "#/components/schemas/Email"}
+        role: {$ref: "#/components/schemas/OrganizationRole"}
+        status: {type: string, enum: [PENDING, ACCEPTED, DECLINED, EXPIRED, REVOKED]}
+        expiresAt: {$ref: "#/components/schemas/Timestamp"}
+    Brand:
+      type: object
+      description: "[P] Brand fields are not enumerated in the spec; minimal set proposed."
+      required: [id, organizationId, name, createdAt, version]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        organizationId: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        description: {type: [string, "null"]}
+        websiteUrl: {type: [string, "null"], format: uri}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        version: {type: integer, minimum: 0}
+    BrandInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, maxLength: 2000}
+        websiteUrl: {type: string, format: uri, maxLength: 2048}
+    BrandUpdate:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      minProperties: 2
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, "null"], maxLength: 2000}
+        websiteUrl: {type: [string, "null"], format: uri, maxLength: 2048}
+        expectedVersion: {type: integer, minimum: 0}
+
+    # ---------- admin
+    AdminReason:
+      type: string
+      description: Recorded reason for an administrative action (MS §38).
+      minLength: 5
+      maxLength: 1000
+    AdminReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {$ref: "#/components/schemas/AdminReason"}
+    AuditLogEntry:
+      type: object
+      required: [id, occurredAt, action, actorType]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        occurredAt: {$ref: "#/components/schemas/Timestamp"}
+        actorType: {type: string, enum: [USER, ADMIN, SYSTEM, PROVIDER]}
+        actorUserId: {type: [string, "null"]}
+        action: {type: string, examples: [admin.user.suspend]}
+        targetType: {type: [string, "null"]}
+        targetId: {type: [string, "null"]}
+        organizationId: {type: [string, "null"]}
+        reason: {type: [string, "null"]}
+        requestId: {type: [string, "null"]}
+        metadata: {type: object, description: "Redacted; never contains secrets, tokens or full financial identifiers (MS §45)."}
+    PlatformSetting:
+      type: object
+      required: [key, value, version, updatedAt]
+      properties:
+        key: {type: string}
+        value: {}
+        isFinancial: {type: boolean, description: Financial settings are versioned and prospective (MS §43).}
+        testOnly: {type: boolean, description: Commercial values are test-only until approved (D-013).}
+        version: {type: integer, minimum: 0}
+        updatedAt: {$ref: "#/components/schemas/Timestamp"}
+        updatedBy: {type: [string, "null"]}
+    FeatureFlag:
+      type: object
+      required: [id, key, enabled, version]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        key: {type: string, examples: [real_money_payments, phone_otp]}
+        enabled: {type: boolean}
+        description: {type: string}
+        requiresApproval: {type: boolean, description: "[P] True for real-money flags (D-013)."}
+        version: {type: integer, minimum: 0}

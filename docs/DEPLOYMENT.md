@@ -1,0 +1,98 @@
+# CLIPX — Deployment and Infrastructure Plan
+
+**Status:** Phase 1 planning document. Local + CI foundations in EP Phase 1; staging/production deployment in EP Phase 4.
+**Sources:** MS §5 (stack, initial deployment, upgrade path), §45, §49, §50, §51, §54; EP §9; ARCHITECTURE.md §4, §5.7–5.9.
+**Requirements:** REQ-05.04–05.13, REQ-45.02–45.03, REQ-49.01–49.04, REQ-50.01–50.05, REQ-51.01–51.04.
+
+---
+
+## 1. Components
+| Component | Tech (MS §5) | Notes |
+|---|---|---|
+| `apps/web` | Next.js App Router (SSR public pages) | No financial logic |
+| `apps/api` | Node LTS + Express, REST `/api/v1` | Webhooks endpoint here |
+| `apps/worker` | BullMQ workers — separate process | MS §40 queues |
+| Database | PostgreSQL — source of truth, automated backups | Prisma + reviewed SQL migrations |
+| Cache/queue | Redis — cache (non-authoritative), sessions, rate limits, coordination, BullMQ | |
+| Object storage | AWS S3 (private buckets, presigned URLs) | MS §45 |
+| CDN | AWS CloudFront | Asset delivery |
+| Email | AWS SES | Transactional |
+| Monitoring | Sentry + CloudWatch | MS §50 |
+| Payments | Razorpay Payments / Route / RazorpayX Payouts or approved alternatives | Live mode disabled (PAYMENT_FLOWS.md §0) |
+
+## 2. Environments (MS §51)
+
+| | Local (developer) | Development (shared) | Staging | Production |
+|---|---|---|---|---|
+| Purpose | Feature work | Integration (if used) | Pre-release validation | Live |
+| Database | embedded-postgres (this machine) / Compose Postgres | Own DB | Own DB | Own DB, automated backups |
+| Redis | Optional locally (see §5) / Compose Redis | Own | Own | Own |
+| Providers | Sandbox adapters | Sandbox / provider test mode | Provider test mode | Live only after approvals (flags) |
+| S3 buckets | Local adapter / none | Own | Own | Own |
+| Encryption keys | Dev keys | Own | Own | Own (KMS / secret manager) |
+| OAuth apps | Dev app where applicable | Own | Own | Own |
+| Webhook endpoints | Tunnel/sandbox only | Own | Own | Own |
+| Real payouts | Impossible | Impossible | Impossible | Feature-flagged |
+
+All isolation items are mandated by MS §51. Whether a separate shared "development" environment exists in addition to local: **Not specified — decision needed** (MS §51 lists Development, Staging, Production).
+
+Guards: non-production refuses to start with live provider credentials; simulated data and sandbox operations clearly labelled; no silent fallback to mocks when a production integration fails (MS §51).
+
+## 3. Initial production deployment (MS §5)
+Cost-efficient, suitable for a three-founder startup:
+- AWS Lightsail or EC2 for app services (web, api) — choice **Not specified — decision needed**.
+- PostgreSQL with automated backups (self-managed on the instance vs managed) — **decision needed**.
+- Redis.
+- S3 (+ CloudFront, SES per stack).
+- Separate background worker process.
+- HTTPS (TLS termination, HSTS).
+- Automated deployments (GitHub Actions).
+- AWS region: **Not specified — decision needed** (data-protection review may constrain it; see COMPLIANCE_CHECKLIST.md).
+
+Upgrade path (MS §5, REQ-05.12): RDS (Postgres), ElastiCache (Redis), ECS Fargate (containers), load balancing, autoscaling. Containers built from the same Dockerfiles used in Compose so the move is configuration, not rewrite.
+
+Infrastructure-as-code: `infrastructure/{docker,aws,terraform}/` (ARCHITECTURE.md). Use of Terraform specifically: **PROPOSED**, not mandated by MS.
+
+## 4. Observability and operations (MS §50)
+- Structured JSON logs with request correlation IDs; redaction of secrets/PII (MS §45).
+- Sentry error reporting (web, api, worker); CloudWatch logs/metrics/alarms.
+- Metrics: API latency, DB connections, queue depth, job failures, payment events, provider rate limits, reconciliation alerts.
+- `GET /health/live`, `GET /health/ready` — detailed internals protected.
+- Alerts: unresolved payment confirmation, stuck payout, reconciliation failure, ledger invariant failure, social API quota near exhaustion, repeated OAuth sync failure, queue backlog over limit, constrained DB resources. Thresholds **Not specified — decision needed**.
+- Material financial inconsistency → block money-moving workflows (MS §50).
+- Backups: automated Postgres backups + periodic restore tests (MS §53, §54); retention period and RPO/RTO **Not specified — decision needed**. Financial records retained per protected retention policy (MS §45) — period is a legal question.
+
+## 5. Local environment note (this development machine)
+
+**This machine has no Docker** (hardware virtualization disabled, no administrator rights). Therefore:
+- **Local Phase 1 development uses a portable PostgreSQL via the `embedded-postgres` npm package** (downloads/runs a real PostgreSQL binary as a normal user process). Tests still run against real PostgreSQL, satisfying MS §47 "real isolated PostgreSQL instance".
+- **Redis is optional locally.** Without Redis: rate limiting uses an in-memory store, cache is disabled, BullMQ workers are not started (or jobs needed for a test are invoked directly). This fallback is **local-only**; staging/production must fail fast if Redis is unavailable (MS §51 "no silent fallback").
+- Testcontainers (MS §47) cannot run locally; it (or GitHub Actions service containers) is used in CI.
+- **`docker-compose.yml` and CI use real Postgres and Redis containers**, so environments differ only in how Postgres/Redis are provisioned, not in application code. Postgres major version must match between embedded-postgres, Compose and production (version **to be pinned in Phase 1**).
+- Local S3: filesystem or sandbox storage adapter (MinIO in Compose where Docker exists) — **PROPOSED**. Local email: sandbox adapter writing to log/file.
+- Developer setup commands are documented in the README in Phase 1 and must be reproducible (EP §4 Phase 1 acceptance).
+
+## 6. Configuration
+`.env.example` documents every variable without real secrets (MS §51, REQ-51.04). Config validated at startup by a Zod schema (`packages/config`). Real `.env` files never committed (EP §9). Production secrets from a secret manager (choice **decision needed**, e.g. AWS Secrets Manager / SSM — PROPOSED).
+
+## 7. Implementation dependencies (external)
+
+| Dependency | Needed for | Phase | Status |
+|---|---|---|---|
+| Node 22 LTS, pnpm (corepack), Turborepo | Monorepo | 1 | Node 22.18.0 present; pnpm via corepack pending (D-011) |
+| `embedded-postgres` package | Local DB on this machine | 1 | To install in Phase 1 |
+| GitHub repository + Actions | CI | 1 | No remote configured (D-009) — **user action** |
+| Google OAuth client (sign-in) | Auth | 1/3 | **User action** |
+| YouTube Data / Analytics API project | Social tracking | 3 | **User action** |
+| Meta app (Instagram) + app review | Social tracking | 3 | **User action**, approval-gated |
+| Razorpay account (test mode), RazorpayX | Funding, payouts | 4 | **User action**; production requires approvals |
+| KYC / PAN verification provider | KYC | 4 | Provider **not specified** |
+| AWS account (EC2/Lightsail, S3, CloudFront, SES, CloudWatch, IAM) | Staging/prod | 4 | **User action**; SES production access request |
+| Sentry project | Error reporting | 4 | **User action** |
+| Domain + DNS + TLS certificates | HTTPS, email sending (SPF/DKIM) | 4 | **User action** |
+| SMS/OTP provider (optional phone OTP) | Auth | 1–4 | Provider not specified |
+| Malware scanning for uploads | MS §45 | 2/4 | Provider not specified |
+| Accountant, tax and legal advisers | Ledger, tax, compliance | 3/4 | **business/legal** |
+
+## 8. Scalability plan (MS §49, REQ-49.04)
+Plan for 1k / 10k / 100k / 1M creators is a Phase 4 deliverable; capacity is estimated from actual active users, campaign counts, submission volume and provider quotas, and no million-user readiness is claimed without load testing.
