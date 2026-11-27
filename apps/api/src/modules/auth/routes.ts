@@ -1,0 +1,134 @@
+import { Router } from 'express';
+import {
+  emailRequestSchema,
+  loginRequestSchema,
+  passwordChangeSchema,
+  passwordResetSchema,
+  registerRequestSchema,
+  tokenRequestSchema,
+} from '@clipx/contracts';
+import type { AppContext } from '../../context';
+import { AppError, iso, parse, send } from '../../lib/http';
+import { clearAuthCookies, CSRF_COOKIE, REFRESH_COOKIE, setAuthCookies } from '../../lib/cookies';
+import { emailKey, limiter } from '../../lib/rate-limit';
+import { requireAuth } from '../../middleware/auth';
+import * as auth from './service';
+
+const MIN = 60_000;
+
+export function authRoutes(ctx: AppContext): Router {
+  const r = Router();
+  const loginLimit = limiter('login', 15 * MIN, 20, emailKey);
+  const registerLimit = limiter('register', 60 * MIN, 20);
+  const resetLimit = limiter('password-reset', 60 * MIN, 5, emailKey);
+  const verifyLimit = limiter('email-verify', 60 * MIN, 10);
+
+  /** Hands the browser its CSRF token (double-submit). The csrf middleware sets the cookie. */
+  r.get('/csrf', (req, res) => send(req, res, 200, { csrfToken: req.cookies[CSRF_COOKIE] as string }));
+
+  r.post('/register', registerLimit, async (req, res) => {
+    const input = parse(registerRequestSchema, req.body);
+    await auth.register(ctx, req, input);
+    send(req, res, 202, { status: 'verification_email_sent', message: 'If this email can be used, we have sent a verification link.' });
+  });
+
+  r.post('/login', loginLimit, async (req, res) => {
+    const { email, password } = parse(loginRequestSchema, req.body);
+    const tokens = await auth.login(ctx, req, email, password);
+    setAuthCookies(res, ctx.env, tokens.accessToken, tokens.refreshToken);
+    send(req, res, 200, { twoFactorRequired: false, sessionId: tokens.sessionId });
+  });
+
+  r.post('/refresh', async (req, res) => {
+    const presented = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (!presented) throw new AppError('AUTH_REQUIRED');
+    try {
+      const tokens = await auth.refresh(ctx, req, presented);
+      setAuthCookies(res, ctx.env, tokens.accessToken, tokens.refreshToken);
+      send(req, res, 200, { sessionId: tokens.sessionId });
+    } catch (e) {
+      clearAuthCookies(res, ctx.env);
+      throw e;
+    }
+  });
+
+  r.post('/logout', requireAuth, async (req, res) => {
+    await auth.revokeSessions(ctx, req, req.auth!.userId, { sessionId: req.auth!.sessionId }, 'logout');
+    clearAuthCookies(res, ctx.env);
+    res.status(204).end();
+  });
+
+  r.post('/logout-all', requireAuth, async (req, res) => {
+    await auth.revokeSessions(ctx, req, req.auth!.userId, {}, 'logout_all');
+    clearAuthCookies(res, ctx.env);
+    res.status(204).end();
+  });
+
+  r.post('/email/verification/request', verifyLimit, requireAuth, async (req, res) => {
+    await auth.requestEmailVerification(ctx, req, req.auth!.userId);
+    send(req, res, 202, { status: 'verification_email_sent' });
+  });
+
+  r.post('/email/verification/confirm', verifyLimit, async (req, res) => {
+    const { token } = parse(tokenRequestSchema, req.body);
+    await auth.confirmEmailVerification(ctx, req, token);
+    send(req, res, 200, { emailVerified: true });
+  });
+
+  r.post('/password/forgot', resetLimit, async (req, res) => {
+    const { email } = parse(emailRequestSchema, req.body);
+    await auth.forgotPassword(ctx, req, email);
+    send(req, res, 202, { status: 'reset_email_sent', message: 'If an account exists for this email, we have sent a reset link.' });
+  });
+
+  r.post('/password/reset', resetLimit, async (req, res) => {
+    const { token, password } = parse(passwordResetSchema, req.body);
+    await auth.resetPassword(ctx, req, token, password);
+    clearAuthCookies(res, ctx.env);
+    send(req, res, 200, { passwordReset: true });
+  });
+
+  r.post('/password/change', loginLimit, requireAuth, async (req, res) => {
+    const { currentPassword, newPassword } = parse(passwordChangeSchema, req.body);
+    await auth.changePassword(ctx, req, req.auth!.userId, req.auth!.sessionId, currentPassword, newPassword);
+    send(req, res, 200, { passwordChanged: true });
+  });
+
+  r.get('/sessions', requireAuth, async (req, res) => {
+    const sessions = await ctx.db.authSession.findMany({
+      where: { userId: req.auth!.userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { lastUsedAt: 'desc' },
+      take: 50,
+    });
+    send(req, res, 200, sessions.map((s) => ({
+      id: s.id,
+      userAgent: s.userAgent,
+      ipAddress: s.ipAddress,
+      createdAt: iso(s.createdAt),
+      lastUsedAt: iso(s.lastUsedAt),
+      current: s.id === req.auth!.sessionId,
+    })));
+  });
+
+  r.delete('/sessions/:sessionId', requireAuth, async (req, res) => {
+    const count = await auth.revokeSessions(ctx, req, req.auth!.userId, { sessionId: String(req.params.sessionId) }, 'user_revoked');
+    // Same 404 whether the session is someone else's or does not exist (no IDOR leak).
+    if (count === 0) throw new AppError('NOT_FOUND');
+    if (req.params.sessionId === req.auth!.sessionId) clearAuthCookies(res, ctx.env);
+    res.status(204).end();
+  });
+
+  // Gated until providers/credentials exist (MS §11; EP §9). Endpoints exist so clients get a clear answer.
+  const gated = (feature: string) => (_req: unknown, _res: unknown) => {
+    throw new AppError('FEATURE_DISABLED', `${feature} is not available yet.`, { feature });
+  };
+  r.get('/google/start', gated('Google sign-in'));
+  r.get('/google/callback', gated('Google sign-in'));
+  r.post('/phone/otp/request', gated('Phone verification'));
+  r.post('/phone/otp/verify', gated('Phone verification'));
+  r.post('/2fa/setup', gated('Two-factor authentication'));
+  r.post('/2fa/verify', gated('Two-factor authentication'));
+  r.post('/2fa/disable', gated('Two-factor authentication'));
+
+  return r;
+}
