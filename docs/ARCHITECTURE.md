@@ -1,13 +1,26 @@
 # CLIPX — Architecture
 
-> **Implementation status (2026-11-27): NOTHING IMPLEMENTED.** The repository has only documentation. Everything below is the *target* architecture from `MASTER_SPECIFICATION.md` (MS §5, §6, §18, §24, §39, §40, §50, §51), plus proposed decisions from `DECISIONS.md`. Update the "Implemented components" table as real code lands. Documents are not proof that anything works; code + tests are.
+> **Implementation status (2026-11-27, end of Phase 1 work):** foundation only. The table below lists what exists with its evidence; everything else in this document is still the *target* architecture from `MASTER_SPECIFICATION.md`. Documents are not proof that anything works; code + tests are.
 
 ## 1. Implemented components
 
 | Component | Path | Status | Evidence |
 |---|---|---|---|
-| Documentation and recovery files | `docs/` | IN_PROGRESS (setup session) | files on disk |
-| Everything else | — | NOT_STARTED | — |
+| Monorepo (pnpm 10 + Turborepo, TS strict) | root | VERIFIED | `pnpm turbo run lint typecheck test build`: 43/43 tasks pass |
+| Shared contracts (Zod, envelopes, error codes, RBAC catalog) | `packages/contracts` | VERIFIED | 9 unit tests |
+| Config (fail-fast env, real-money guard) | `packages/config` | VERIFIED | 5 unit tests |
+| Money/ids utilities (integer paise, INR format) | `packages/utilities` | VERIFIED | 22 unit tests |
+| Auth primitives (Argon2id, JWT, `can()`, maker-checker) | `packages/auth` | VERIFIED | 8 unit tests |
+| Database foundation (Prisma 7, migration, constraints, triggers, seed) | `packages/database` | VERIFIED | 8 integration tests on real PostgreSQL 17 |
+| REST API: envelopes, CSRF, auth, sessions, me, workspaces, orgs, invitations, idempotency, audit, outbox, rate limits, health | `apps/api` | VERIFIED (scope listed) | 19 integration tests (supertest + real PostgreSQL) |
+| Worker: transactional outbox email relay | `apps/worker` | VERIFIED | 6 integration tests |
+| Design tokens + UI components | `packages/ui` | IMPLEMENTED (no Storybook) | exercised by e2e + axe |
+| Web: public site, auth screens, creator/brand/admin shells | `apps/web` | VERIFIED (scope listed) | 19 Playwright tests: 9 viewports, axe WCAG 2.1 AA, signup-to-logout flow |
+| Docker Compose (Postgres, Redis, MinIO, Mailpit) | `docker-compose.yml` | UNVERIFIED | not runnable on dev machine (D-015) |
+| CI (GitHub Actions) | `.github/workflows/ci.yml` | UNVERIFIED | never executed; no remote |
+| Redis, BullMQ, S3, SES, Sentry, payments, social APIs, ledger, rewards, fraud | - | NOT_STARTED | Phases 3-4 |
+
+Phase 1 runtime as built: browser -> Next.js (:3000, rewrites `/api/v1/*`) -> Express API (:4000) -> PostgreSQL. Worker polls `outbox_events` (FOR UPDATE SKIP LOCKED) and sends email (file transport locally, SMTP otherwise). Auth: 15-minute HS256 access JWT in HttpOnly `clipx_at` cookie; opaque rotating refresh token (SHA-256 stored) in HttpOnly SameSite=Strict `clipx_rt` cookie scoped to `/api/v1/auth`; session row checked per request; CSRF double-submit (`clipx_csrf` cookie + `X-CSRF-Token`).
 
 ## 2. Architectural style
 

@@ -109,7 +109,7 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 ## D-015 — Local database without Docker (Phase 1 dev machine)
 - **Date:** 2026-11-27 · **Status:** ACCEPTED — user chose "Portable Postgres, no admin" 2026-11-27
 - **Context:** Environment check at Phase 1 start: no Docker, no PostgreSQL, no Redis, WSL not installed, CPU virtualization disabled in firmware, shell not elevated. Docker Desktop is impossible on this machine as it stands.
-- **Decision:** Local dev and integration tests use real PostgreSQL binaries via the `embedded-postgres` npm package (runs as the user, data under `.local/pg`, git-ignored). `docker-compose.yml` (Postgres, Redis, MinIO, Mailpit) is still written for other machines and CI; GitHub Actions runs Postgres and Redis as service containers. Redis is optional locally in Phase 1: rate limiting uses an in-memory store when `REDIS_URL` is unset (single process only) and Redis when set. This is a local-environment substitution, not a stack change (MS §5 still governs production).
+- **Decision:** Local dev and integration tests use real PostgreSQL binaries via the `embedded-postgres` npm package (runs as the user, data under `.local/pg`, git-ignored). `docker-compose.yml` (Postgres, Redis, MinIO, Mailpit) is still written for other machines and CI; GitHub Actions runs Postgres and Redis as service containers. Redis is not used in Phase 1: rate limiting uses an in-memory store (single API process only); a Redis store is required before running more than one API instance (Phase 4 hardening). This is a local-environment substitution, not a stack change (MS §5 still governs production).
 - **Risk:** docker-compose.yml cannot be executed on this machine; it is verified in CI only.
 
 ## D-016 — Pinned dependency versions (Phase 1)
@@ -123,3 +123,29 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 ## D-018 — Disk cleanup performed
 - **Date:** 2026-11-27 · **Status:** RECORD — user approved "Clear npm cache + Temp"
 - **Action:** `npm cache clean --force` and deletion of files older than 1 day in the user Temp folder (excluding Claude's session folder). Free space on C: went from 7.5 GB to 12 GB. No other deletions.
+
+## D-019 - Phase 1 auth and API parameters (implementation defaults)
+- **Date:** 2026-11-27 - **Status:** PROPOSED (implemented as defaults; user approval requested in the Phase 1 report)
+- **Context:** MS 11/31/39 require the mechanisms but give no values. The API design doc marked these as decisions needed.
+- **Implemented defaults:**
+  - Access token: HS256 JWT, 15 min (`ACCESS_TOKEN_TTL_SECONDS`), HttpOnly SameSite=Lax cookie `clipx_at`; Bearer header accepted for non-browser clients.
+  - Refresh: opaque 32-byte token, SHA-256 stored, 30-day session (`REFRESH_TOKEN_TTL_SECONDS`), rotated on every use, reuse revokes the session family; HttpOnly SameSite=Strict cookie `clipx_rt`, path `/api/v1/auth`.
+  - CSRF: double-submit (`clipx_csrf` readable cookie + `X-CSRF-Token` header) on every unsafe cookie request; `GET /api/v1/auth/csrf` issues it.
+  - Password: 10-128 characters, not trivially repetitive; Argon2id m=19 MiB, t=2, p=1 (OWASP baseline).
+  - Lockout: 10 consecutive failures lock login for 15 min, with the same generic error. Rate limits (per IP, in-memory): login 20/15 min per IP+email, register 20/h, password reset 5/h per IP+email, email verification 10/h.
+  - Registration always returns 202 (no enumeration); login allowed before email verification, but creating orgs, inviting and accepting invitations require a verified email.
+  - Token lifetimes: email verification 24 h, password reset 1 h (single use, revokes all sessions), invitation 7 days. Idempotency records kept 24 h, scoped per user + route; `Idempotency-Key` required on org create and invitations.
+  - Non-members get 404 for another tenant's organization (not 403).
+  - Generic error codes added to the MS 39 list: VALIDATION_FAILED, NOT_FOUND, CONFLICT, RATE_LIMITED, CSRF_INVALID, INTERNAL_ERROR, SERVICE_UNAVAILABLE, FEATURE_DISABLED, EMAIL_NOT_VERIFIED, INVALID_TOKEN. (docs/API_DESIGN.md proposed `CSRF_TOKEN_INVALID`; code uses `CSRF_INVALID` and is authoritative.)
+  - Outbox payloads for verification/reset/invite emails contain the raw one-time token (needed to send the link); rows are DB-only, never logged. Retention/cleanup of done rows: decision needed.
+- **Approval needed:** Yes. All values are env- or code-configurable.
+
+## D-020 - Storybook deferred
+- **Date:** 2026-11-27 - **Status:** PROPOSED (needs user decision)
+- **Context:** MS 5 lists Storybook (REQ-08.22). Disk had ~4.7 GB free after Phase 1 installs; Storybook adds several hundred MB.
+- **Decision:** Not installed in Phase 1. Components are verified through Playwright + axe on real pages. Install at the start of Phase 2 once disk space allows, or drop if the user prefers a design-system page.
+
+## D-021 - Testcontainers substitute
+- **Date:** 2026-11-27 - **Status:** PROPOSED (needs user sign-off)
+- **Context:** MS 47 names Testcontainers; it needs Docker, which this machine cannot run.
+- **Decision:** Integration tests start a throwaway real PostgreSQL 17 via `embedded-postgres` (`@clipx/database/testing`), or use `TEST_DATABASE_URL` (CI Postgres service). Same real-database guarantee, no Docker.
