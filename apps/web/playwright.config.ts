@@ -16,7 +16,12 @@ export default defineConfig({
     {
       command: 'pnpm --filter @clipx/api start',
       // Local/test-only capabilities exercised by the Phase 2 specs (production refuses both).
-      env: { APP_ENV: 'test', ADMIN_APPROVALS_ENABLED: 'true', SANDBOX_FUNDING_ENABLED: 'true' },
+      env: {
+        APP_ENV: 'test',
+        ADMIN_APPROVALS_ENABLED: 'true',
+        SANDBOX_FUNDING_ENABLED: 'true',
+        SANDBOX_PLATFORM_CONNECTIONS_ENABLED: 'true',
+      },
       url: 'http://localhost:4000/api/v1/health/ready',
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
