@@ -238,5 +238,16 @@ No fee, tax, commission or payout values are invented or seeded. Pricing breakdo
 - **Conflict of interest (F10):** platform reviewers and staff who feature campaigns must have no tie to the organization: direct membership in any role, or membership in any agency with an active or invited relationship.
 - **Refresh grace (F14, refines D-019):** at most one grace sibling per rotated refresh token; any further replay within the 10 s window is treated as reuse and revokes the session.
 - **Input bounds (F7/F9):** money strings are limited to int64 paise and `expectedVersion` to int4, so overflow is a 400 `VALIDATION_FAILED`, never a 500.
-- **Not changed, put to the user:** assets can still change after approval while the campaign runs (F5); slugs are globally unique and the suffix can hint that a title exists (F12); brand PATCH has no optimistic concurrency (F13).
+- **F5, F12, F13:** left open in this entry; decided by the user on 2026-11-28 and implemented as D-033.
+
+## D-033 — Review findings F5, F12, F13 (user decision 2026-11-28)
+- **Date:** 2026-11-28 · **Status:** ACCEPTED (user-directed, implemented in `25b51f8`)
+- **F5 — campaign assets after approval:** approved assets must not change silently, and a material change must invalidate the approval. Every add or remove is treated as material (there is no in-place asset edit). Rules by state:
+  - DRAFT, REJECTED: free changes.
+  - APPROVED, FUNDING_REQUIRED, SCHEDULED: the change is applied and the campaign returns to PENDING_REVIEW in the same transaction (new transition C21 in STATE_MACHINES.md). Review fields (`reviewed_at`, `reviewed_by_id`, `review_note`) are cleared, `submitted_for_review_at` is reset, audit `campaign.approval_invalidated` (from, to, reason, requestId) and outbox `campaign.pending_review` are written. Publishing needs a fresh approval.
+  - PENDING_REVIEW and every live or final state (ACTIVE, PAUSED, SUBMISSIONS_CLOSED, SETTLING, COMPLETED, CANCELLED, ARCHIVED, SUSPENDED): refused with 409 `ASSETS_LOCKED` (`details.status`). Live campaigns cannot change files in Phase 2 because creators joined under the approved material; a reviewed change-request flow is future work.
+  - The campaign row is locked (`FOR UPDATE`) before the check, so the state checked is the state changed.
+- **F12 — slug existence leak:** every campaign slug is `<title-base>-<8 random characters>` from a 32-symbol alphabet (40 bits, unbiased), whether or not the base is in use, so a new slug says nothing about other organizations' titles. Drafts, private and non-resolvable campaigns answer 404 with an error body identical to a missing campaign, by id and by slug. Owners and public ACTIVE lookups are unchanged. Existing slugs are not rewritten (public links stay valid).
+- **F13 — concurrent brand edits:** `PATCH /organizations/:id/brands/:brandId` requires `If-Match: <version>` (weak `W/"n"` accepted); missing → 400 `VALIDATION_FAILED`; stale → 409 `VERSION_CONFLICT` with `details.currentVersion`; the UPDATE is guarded on the version so two simultaneous saves from the same version yield exactly one success. Authorization runs before the header check (404 for outsiders, 403 without `org:brands:manage`). The brand editor sends the version it read and, on conflict, reloads and explains.
+- **New error codes:** `VERSION_CONFLICT` (409, generic optimistic concurrency for non-campaign resources) and `ASSETS_LOCKED` (409).
 
