@@ -20,7 +20,7 @@ Rows can be split into sub-rows (e.g. `REQ-15.05a`) during implementation; never
 
 ## Summary counts
 
-Counted 2026-11-27 after Phase 2 implementation from table rows (`grep '^| REQ-'`, status column), with statuses re-checked against the code and the passing test runs (API 199, worker 33, web unit 26, database 15, integrations 7, config 12, contracts 10, utilities 22, auth 8, ui 1, e2e 40). Total rows: **444**.
+Counted 2026-11-27 after Phase 2 implementation from table rows (`grep '^| REQ-'`, status column), with statuses re-checked against the code and the passing test runs (API 214, worker 33, web unit 26, database 15, integrations 7, config 12, contracts 10, utilities 22, auth 8, ui 1, e2e 45). Total rows: **444**.
 
 | Status | Count |
 |---|---|
@@ -614,7 +614,7 @@ Recount at each phase boundary with:
 | ID | § | Requirement | Ph | Layers | Deps | Location | Status | Evidence / Notes |
 |---|---|---|---|---|---|---|---|---|
 | REQ-44.01 | MS§44 | Agency: multi-client workspaces, client invites, verification, team permissions | 2 | FE BE | §34 | modules/creators/agencies.ts; app/agency/* | IN_PROGRESS | Built and tested: multi-client workspaces, client invitations, campaign-only delegated access, agency roles (creators-agency.integration.test.ts; e2e brand-agency.spec.ts agency test). Missing: agency verification (no field, endpoint or workflow). |
-| REQ-44.02 | MS§44 | Agency: configurable fee tiers | 3 | BE | ledger | packages/config/src/flags.ts (agency.fee_tiers) | FEATURE_GATED | Not implemented: flag agency.fee_tiers seeded OFF (D-029); no fee-tier logic or endpoint. Money features wait for the ledger (Phase 3). |
+| REQ-44.02 | MS§44 | Agency: configurable fee tiers | 3 | BE | ledger | packages/config/src/flags.ts (agency.fee_tiers) | FEATURE_GATED | Not implemented: flag agency.fee_tiers seeded OFF (D-029); no fee-tier logic or endpoint. Money features wait for the ledger (Phase 3). GET /agencies/:id/fee-tiers answers FEATURE_DISABLED (flag agency.fee_tiers) to members, 404 to outsiders: gated-features.integration.test.ts. |
 | REQ-44.03 | MS§44 | Agency: cross-campaign analytics, client reports, directory | 2/3 | FE BE | — | /agencies/:id/campaigns, /reports, /analytics; app/agency/reports | IN_PROGRESS | Cross-client campaign list, reports and analytics with real counts (creators-agency.integration.test.ts 'lists client campaigns (summary only), reports and analytics across active clients'). Missing: tracking-based metrics (Phase 3); agency directory (not built). |
 | REQ-44.04 | MS§44 | Creator: public profiles w/ privacy, portfolio, bookmarks, recommendations | 2 | FE BE | — | public profile, bookmarks, recommendations (modules/creators, modules/marketplace) | IN_PROGRESS | Public profile with privacy switch, bookmarks and recommendations built and tested (creators.integration.test.ts public-profile and recommendation tests; marketplace.integration.test.ts bookmarks). Missing: portfolio on the creator profile (portfolio URLs exist only on applications). |
 | REQ-44.05 | MS§44 | Creator: opt-in leaderboard, verified achievements | 2 | FE BE | — | creator_profiles.leaderboard_opt_in; GET /leaderboard | IN_PROGRESS | Opt-in switch stored and counted (engagement.integration.test.ts 'is public, unavailable, lists nobody and reports the real opt-in count'). Missing: rankings and verified achievements, which need Phase 3 tracking data. |
