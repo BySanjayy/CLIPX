@@ -535,3 +535,25 @@ describe('saved creator lists (MS §44)', () => {
     );
   });
 });
+
+describe('organization campaign list (GET /organizations/:id/campaigns)', () => {
+  it('lists the org campaigns incl. drafts for members, filters by status, 404 for outsiders', async () => {
+    const o = await brandOrg('Listing Org');
+    await campaign(o.orgId, o.userId, { status: 'DRAFT', title: 'Draft one' });
+    await campaign(o.orgId, o.userId, { status: 'ACTIVE', title: 'Live one' });
+    const all = await o.c.get(`/api/v1/organizations/${o.orgId}/campaigns`).expect(200);
+    expect(all.body.data.map((c: { title: string }) => c.title).sort()).toEqual([
+      'Draft one',
+      'Live one',
+    ]);
+    const drafts = await o.c
+      .get(`/api/v1/organizations/${o.orgId}/campaigns?status=DRAFT`)
+      .expect(200);
+    expect(drafts.body.data).toHaveLength(1);
+    const analyst = await member(o.orgId, 'brand_analyst');
+    await analyst.c.get(`/api/v1/organizations/${o.orgId}/campaigns`).expect(200);
+    const outsider = await creator();
+    await outsider.c.get(`/api/v1/organizations/${o.orgId}/campaigns`).expect(404);
+    await o.c.get(`/api/v1/organizations/${o.orgId}/campaigns?status=NOPE`).expect(400);
+  });
+});

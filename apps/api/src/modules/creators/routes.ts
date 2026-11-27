@@ -5,6 +5,7 @@ import {
   agencyCampaignsQuerySchema,
   agencyClientsQuerySchema,
   brandListQuerySchema,
+  CAMPAIGN_STATUSES,
   clientInvitationSchema,
   completeOnboardingStepSchema,
   createBrandSchema,
@@ -109,6 +110,58 @@ export function creatorRoutes(ctx: AppContext): Router {
 export function organizationExtrasRoutes(ctx: AppContext): Router {
   const r = Router();
   r.use(requireAuth);
+
+  // ── Campaigns of this organization, drafts included (brand campaign list) ──
+  r.get('/:id/campaigns', async (req, res) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(
+      z.strictObject({
+        status: z.enum(CAMPAIGN_STATUSES).optional(),
+        brandId: z.uuid().optional(),
+        cursor: z.uuid().optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(25),
+      }),
+      req.query,
+    );
+    await requireOrgAccess(ctx, req, id, 'campaign:read');
+    const rows = await ctx.db.campaign.findMany({
+      where: {
+        organizationId: id,
+        deletedAt: null,
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.brandId ? { brandId: q.brandId } : {}),
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: q.limit + 1,
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      include: {
+        brand: { select: { name: true } },
+        _count: { select: { members: { where: { status: 'ACTIVE' } } } },
+      },
+    });
+    const page = rows.slice(0, q.limit);
+    send(
+      req,
+      res,
+      200,
+      page.map((c) => ({
+        id: c.id,
+        slug: c.slug,
+        title: c.title,
+        status: c.status,
+        visibility: c.visibility,
+        rewardModel: c.rewardModel,
+        brandName: c.brand?.name ?? null,
+        requestedRewardBudgetMinor: c.requestedRewardBudgetMinor?.toString() ?? null,
+        startsAt: c.startsAt?.toISOString() ?? null,
+        endsAt: c.endsAt?.toISOString() ?? null,
+        activeMembers: c._count.members,
+        updatedAt: c.updatedAt.toISOString(),
+        version: c.version,
+      })),
+      { limit: q.limit, nextCursor: rows.length > q.limit ? page[page.length - 1]!.id : null },
+    );
+  });
 
   // ── Brands ──
   r.get('/:id/brands', async (req, res) => {
