@@ -237,3 +237,16 @@ Thresholds and the "configured" list itself are **Not specified — decision nee
 5. Admin role grant mechanism (endpoint vs CLI) — none in MS §38.
 6. Maker-checker operation list and thresholds; request expiry; break-glass.
 7. Which admin roles may read which audit log categories.
+
+## 8. Reconciliation with the implementation (2026-11-28)
+
+`apps/api/src/role-matrix.integration.test.ts` checks 1,016 role, endpoint and isolation cells against the running API. Where this document and the code differ:
+
+| Topic | This document | Code (tested) | Status |
+|---|---|---|---|
+| Pause a campaign | brand moderator allowed | refused (403): lifecycle actions need `campaign:publish` | Decided by D-031; this document is outdated |
+| Cancel a campaign | brand owner only | brand owner, brand admin, agency owner/manager | Decided by D-031; this document is outdated |
+| Campaign budget, activity, export; organization dashboard and activity | refused for moderator and member | allowed (`campaign:read`, `org:read`) | **OPEN** (D-034 item 1) |
+| Risk reviewer suspends a campaign | allowed (§4.2) | refused (403) | **OPEN** (D-034 item 2) |
+| Reason on every admin mutation (§1.6) | required | required for reject and suspend; not taken for approve, reinstate, featured placements, categories, ticket status | **OPEN** (D-034 item 3) |
+| Organization analytics | — | matches this document | consistent |

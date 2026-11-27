@@ -1,13 +1,13 @@
 # CLIPX — Session Handoff
 
-**Updated:** 2026-11-27, Session 4 (end of Phase 2, awaiting user review)
+**Updated:** 2026-11-28, Session 5 (Phase 2 closure audit complete, awaiting user decision)
 
 ## 1. Where things stand
 - **Project:** CLIPX, creator rewards marketplace owned by LIMAT. India first, INR.
-- **Phase:** **Phase 2 implemented and reported; awaiting the user's review.** Phase 3 NOT approved. No real payments, payouts, withdrawals or platform integrations. Decisions D-019..D-032.
-- **Git:** branch **`feat/clipx-marketplace`** (37 commits after `main` = tag `phase-1` = `a5284cd`; not merged, not tagged). `feat/clipx-foundation` unchanged. No remote, nothing pushed. Agent worktrees removed.
+- **Phase:** **Phase 2 closure-audited (31/33 criteria MET; 5 and 29 PARTIAL); awaiting the user's decision.** Phase 3 NOT approved. No real payments, payouts, withdrawals or platform integrations. Decisions D-019..D-034 (D-034 lists three OPEN permission questions).
+- **Git:** branch **`feat/clipx-marketplace`** (44 commits after `main` = tag `phase-1` = `a5284cd`; not merged, not tagged). Corrected Phase 1 snapshot: branch `checkpoint/phase-1-corrected` = annotated tag `phase-1-corrected` (`2898245`); `phase-1` itself was not moved. `feat/clipx-foundation` unchanged. No remote, nothing pushed.
 - **Implemented:** see `docs/ARCHITECTURE.md` §1 and `docs/FEATURE_MATRIX.md` (78 VERIFIED, 42 IMPLEMENTED_UNVERIFIED, 101 IN_PROGRESS, 12 FEATURE_GATED, 2 DEFERRED_WITH_REASON, 4 BLOCKED, 205 NOT_STARTED of 444). Phase 1 follow-ups: the tracking table at the end of FEATURE_MATRIX.md. Phase 2 scope: `docs/PHASE2_SCOPE_PROPOSAL.md`.
-- **Note:** the `phase-1` tag's FEATURE_MATRIX.md is missing its rows (my error in `a5284cd`); the current branch has them restored (`7b3138f`).
+- **Note:** the `phase-1` tag's FEATURE_MATRIX.md has no requirement rows (closure-script regex bug); use `phase-1-corrected` for the Phase 1 snapshot.
 
 ## 2. Do NOT treat these as complete
 - Submissions, tracking, verified views, earnings, rewards, ledger, payments, payouts, withdrawals (Phases 3-4). Screens that mention them show "unavailable" states.
@@ -27,20 +27,21 @@ pnpm turbo run lint typecheck test build
 pnpm test:e2e        # after build; reuses running servers locally
 ```
 Local `.env` exists (git-ignored, random JWT secret). Emails land in `.local/mail/`.
-E2E reads one-time tokens from the outbox, so run it **without** the worker (the worker erases tokens after sending). Per-IP limits are in-memory: restart the API (or let Playwright start fresh servers) if repeated e2e runs hit 429 (G-01, D-019).
+E2E reads one-time tokens from the outbox, so run it **without** the worker (the worker erases tokens after sending). Specs that are not about signing in must reuse sessions (`useSession`): a full run already uses about 45 of the 60 verifications allowed per IP per hour. One job can be run on demand with `pnpm --filter @clipx/worker run-once <job>`. Per-IP limits are in-memory: restart the API (or let Playwright start fresh servers) if repeated e2e runs hit 429 (G-01, D-019).
 
 ## 4. Verification (Session 4, end of Phase 2)
 - Source hashes unchanged (re-check every session with `sha256sum docs/source/*`):
   - PDF `c04cd08b4d83f32421b95b6df3fcda413b9dec93b5a2fe2f6e687878e956086a`
   - Spec MD `da4e43bbd5b12c822232d54c6f27013e7f0302e062ce0353b7c26a9e0d3cb821`
   - Execution prompt MD `8eafeaa3729fc4e2ac8e0ab4f847f07dffec0c44db371af8148d2f8ae3ed744e`
-- Test results: `docs/DEVELOPMENT_PROGRESS.md` (393 passing: 348 unit/integration + 45 e2e; 43/43 turbo tasks uncached; `pnpm audit` 2 moderate, dev-only Storybook tooling). Acceptance criteria: 22 MET, 11 PARTIAL (table in DEVELOPMENT_PROGRESS).
+- Test results: `docs/DEVELOPMENT_PROGRESS.md` (515 passing: 454 unit/integration + 61 e2e; 43/43 turbo tasks uncached; OpenAPI parses with drift test passing; `pnpm audit` 2 moderate, dev-only Storybook tooling).
 - Secret checks before each commit: no `.env`, `dist/`, `.next/`, `.local/` staged; no key patterns.
 
 ## 5. Environment
 - Windows 11, Git Bash + PowerShell, not admin. Node 22.18.0, pnpm 10.34.9 (corepack, user dir), Python 3.13, git 2.38.1. Playwright chromium installed.
 - No Docker/WSL (virtualization disabled in firmware), no Redis. PostgreSQL 17 via `embedded-postgres` (D-015).
-- **Disk 1.5 GB free** (measured 2026-11-27, end of Session 4). Builds and e2e fit; new installs may not. pnpm metadata cache at `%LOCALAPPDATA%\pnpm-cache` (~0.5 GB) could be cleared only with user approval.
+- **Disk 5.8 GB free** (measured 2026-11-28). pnpm metadata cache at `%LOCALAPPDATA%\pnpm-cache` could be cleared only with user approval.
+- Local dev PostgreSQL `.local/pg` is **WIN1252** (created before D-034): non-Latin-1 text fails there until it is re-created (user decision; deletes local data). Test databases are UTF-8.
 - Gotcha: Git Bash here-docs containing non-ASCII characters (₹, §, —) fail to parse; write such files with the Write tool or a script file.
 
 ## 6. Risks
@@ -50,7 +51,7 @@ E2E reads one-time tokens from the outbox, so run it **without** the worker (the
 - Production stays blocked until: client-IP topology verified (D-019), admin 2FA (D-026), durable storage + scanning (D-025), CSP without 'unsafe-inline', legal texts published.
 
 ## 7. Next steps
-**Stop and wait.** The Phase 2 report has been delivered; the user decides next (Phase 2 gap work, or approval of Phase 3). Do not start Phase 3 without explicit approval.
+**Stop and wait.** The Phase 2 closure-audit report has been delivered. The user decides: the three D-034 permission questions, the local DB re-creation, whether `main` moves to `phase-1-corrected`, and Phase 3 approval. Do not start Phase 3 without explicit approval.
 
 ## 8. Startup checklist for the next session
 Read: MASTER_SPECIFICATION → MASTER_EXECUTION_PROMPT → DEVELOPMENT_PROGRESS → SESSION_HANDOFF → FEATURE_MATRIX → DECISIONS → ARCHITECTURE. Then:

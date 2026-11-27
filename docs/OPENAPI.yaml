@@ -2184,7 +2184,7 @@ paths:
         attached (409 CONFLICT). Requires campaign:update.
         State rules (F5, what reviewers approved must not change silently): allowed in DRAFT and REJECTED;
         allowed in APPROVED, FUNDING_REQUIRED and SCHEDULED, but the change invalidates the approval and moves
-        the campaign back to PENDING_REVIEW in the same transaction (C21: version + 1, review fields cleared,
+        the campaign back to PENDING_REVIEW in the same transaction (C22: version + 1, review fields cleared,
         submittedForReviewAt reset, audited campaign.approval_invalidated); refused with 409 ASSETS_LOCKED
         (details.status) in PENDING_REVIEW, ACTIVE, PAUSED, SUBMISSIONS_CLOSED, SETTLING, COMPLETED, CANCELLED,
         ARCHIVED and SUSPENDED. Optional Idempotency-Key (replays carry `Idempotent-Replayed: true`). Audited
@@ -2230,7 +2230,7 @@ paths:
       description: |
         Soft-removes the asset (the file itself is kept). Same state rules as attaching: allowed in DRAFT and
         REJECTED; in APPROVED, FUNDING_REQUIRED and SCHEDULED it moves the campaign back to PENDING_REVIEW
-        (approval invalidated, C21); 409 ASSETS_LOCKED (details.status) in PENDING_REVIEW, ACTIVE, PAUSED,
+        (approval invalidated, C22); 409 ASSETS_LOCKED (details.status) in PENDING_REVIEW, ACTIVE, PAUSED,
         SUBMISSIONS_CLOSED, SETTLING, COMPLETED, CANCELLED, ARCHIVED and SUSPENDED. An asset that is not on this
         campaign or already removed returns 404. Requires campaign:update. No Idempotency-Key. Audited
         (campaign.asset_removed).

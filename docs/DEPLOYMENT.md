@@ -97,6 +97,14 @@ Infrastructure-as-code: `infrastructure/{docker,aws,terraform}/` (ARCHITECTURE.m
 ## 8. Scalability plan (MS §49, REQ-49.04)
 Plan for 1k / 10k / 100k / 1M creators is a Phase 4 deliverable; capacity is estimated from actual active users, campaign counts, submission volume and provider quotas, and no million-user readiness is claimed without load testing.
 
+## Database encoding: UTF-8 required (D-034)
+
+**Status: enforced at boot.** The API refuses to start in dev, staging or production when the PostgreSQL server encoding is not UTF-8 (`apps/api/src/lib/boot-checks.ts`); CLIPX stores Indian-language text. Create the production database with `ENCODING 'UTF8'` (managed PostgreSQL uses UTF-8 by default; verify with `SHOW server_encoding;`). The local development cluster in `.local/pg` predates this rule and is WIN1252 until re-created.
+
+## Production boot refusals (summary)
+
+The API exits before listening when, in production: simulated funding or simulated platform-connection rows exist (criterion 22); the server encoding is not UTF-8; `TRUST_PROXY` / `CLIENT_IP_TOPOLOGY_VERIFIED` are not set (below); or a simulation switch, uploads or admin approvals are enabled (config refuses them).
+
 ## Client IP derivation: production gate (D-019)
 
 **Status: BLOCKING for staging and production.** The API trusts `X-Forwarded-For` only from proxies listed in `TRUST_PROXY` and refuses to boot in staging/production unless `TRUST_PROXY` is set and `CLIENT_IP_TOPOLOGY_VERIFIED=true`.

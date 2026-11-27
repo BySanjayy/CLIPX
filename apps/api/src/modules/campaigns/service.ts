@@ -912,7 +912,7 @@ type AssetAccess = (typeof ASSET_ACCESS)[number];
  * F5: what reviewers approved must not change silently.
  * - DRAFT, REJECTED: assets change freely (the campaign has not been approved).
  * - APPROVED, FUNDING_REQUIRED, SCHEDULED: any asset change is material; it is applied and
- *   the approval is invalidated in the same transaction (C21: back to PENDING_REVIEW).
+ *   the approval is invalidated in the same transaction (C22: back to PENDING_REVIEW).
  * - PENDING_REVIEW and every live or final state: refused with ASSETS_LOCKED.
  */
 const ASSETS_EDITABLE: readonly CampaignStatus[] = ['DRAFT', 'REJECTED'];

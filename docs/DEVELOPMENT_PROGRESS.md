@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-27 (Session 4, end of Phase 2) |
-| Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-032) |
-| Current phase | **Phase 2: implementation complete, awaiting user review** on `feat/clipx-marketplace` |
-| Phase status | All workstreams (a)-(g) merged and tested; independent security review done and its fixes committed; Phase 2 report delivered. Acceptance criteria: see the Phase 2 results section (not all are fully met). |
+| Last updated | 2026-11-28 (Session 5, Phase 2 closure audit) |
+| Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
+| Current phase | **Phase 2 closure audit complete; awaiting the user's decision** on `feat/clipx-marketplace` |
+| Phase status | F5, F12, F13 resolved and tested; OpenAPI complete for implemented routes with a drift test; Phase 1 checkpoint corrected (tag `phase-1-corrected`); acceptance criteria 31 MET, 2 PARTIAL (5: three permission decisions open; 29: manual screen-reader pass not done). |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd`; `feat/clipx-foundation` unchanged (`a5284cd`); Phase 2 on `feat/clipx-marketplace` (37 commits after `phase-1`, not merged to main, not tagged). No remote; nothing pushed. |
-| Uncommitted changes | None after the final Phase 2 docs commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (44 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
+| Uncommitted changes | None after the closure-audit docs commit |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -20,63 +20,65 @@
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
 | 1 | Foundation, architecture, design system, core infrastructure | COMPLETE (closure-reviewed, tag `phase-1`) | Yes (2026-11-27) |
-| 2 | Core marketplace and user workflows | IMPLEMENTED, awaiting user review (some criteria PARTIAL) | Yes (2026-11-27) |
+| 2 | Core marketplace and user workflows | IMPLEMENTED, closure-audited (31/33 criteria MET, 2 PARTIAL) | Yes (2026-11-27) |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-27, end of Phase 2, recorded from actual runs)
+## Latest test results (2026-11-28, Phase 2 closure audit, recorded from actual runs)
 
 | Suite | Command | Result |
 |---|---|---|
 | Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** (5 m 51 s) |
-| Unit + integration | per package via turbo | **348 passed, 0 failed** (api 214, worker 33, web 26, utilities 22, database 15, config 12, contracts 10, auth 8, integrations 7, ui 1) |
-| E2E (fresh servers; every Phase 2 screen at 9 widths; axe WCAG 2.2 AA light + dark; journeys; builder; states; account flows) | `pnpm test:e2e` | **45 passed, 0 failed** (8.2 min) |
+| Unit + integration | per package via turbo | **454 passed, 0 failed** (api 320, worker 33, web 26, utilities 22, database 15, config 12, contracts 10, auth 8, integrations 7, ui 1) |
+| E2E (fresh servers; continuous creator and brand journeys; 9 widths; axe WCAG 2.2 AA light + dark; keyboard-only flows; 44 px targets; loading/empty/error states; dead buttons; gated features; reduced motion) | `pnpm test:e2e` | **61 passed, 0 failed** |
+| OpenAPI | js-yaml parse + $ref/parameter/operationId check; `openapi-drift.test.ts` | parses; 269 operations, 1,778 $refs resolve, 0 duplicate operationIds, 0 undeclared path parameters; drift 4/4 |
+| F5 / F12 / F13 regressions | security-review.integration.test.ts, creators-orgs.integration.test.ts | pass (incl. simultaneous brand saves: exactly one 200, one 409) |
 | Storybook static build | `pnpm --filter @clipx/ui build-storybook` | OK |
-| Formatting | `pnpm format:check` | pass |
-| Dependency audit | `pnpm audit` | **2 moderate**, dev-only via Storybook (`glob`, `minimatch` under `@joshwooding/vite-plugin-react-docgen-typescript`); not in any runtime |
-| Not run | docker-compose, GitHub Actions, real SMTP, Redis, S3, load, manual screen reader, manual dark-theme contrast review | — |
+| Formatting | `pnpm format:check` | pass (note: `docs/` is in .prettierignore) |
+| Dependency audit | `pnpm audit` | 2 moderate, dev-only via Storybook (`glob`, `minimatch`); not in any runtime |
+| Not run | docker-compose, GitHub Actions, real SMTP, Redis, S3, load tests, manual screen-reader pass, manual dark-theme contrast review, any external integration | — |
 
-Total automated tests: **393 passing, 0 failing** (348 + 45 e2e).
+Total automated tests: **515 passing, 0 failing** (454 + 61 e2e).
 
-## Phase 2 acceptance criteria (end of Phase 2)
+## Phase 2 acceptance criteria (after the closure audit, 2026-11-28)
 
-Verdicts from a read-only evidence audit of the test suite, then re-checked after the gap tests in `b13b5c6`, `295c516` and `35087f4`. MET = every clause covered by a passing automated test (or changed by an approved decision and tested as decided). **22 MET, 11 PARTIAL, 0 NOT MET.**
+MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **31 MET, 2 PARTIAL, 0 NOT MET.**
 
-| # | Criterion | Verdict | Remaining gap |
+| # | Criterion | Verdict | Evidence / remaining gap |
 |---|---|---|---|
-| 1 | Creator journey e2e | PARTIAL | Steps covered across journeys/auth/creator-marketplace specs; no single register→withdraw run; discover filters beyond search not in that run |
-| 2 | Brand journey e2e | PARTIAL | Builder e2e stops at SCHEDULED; job activation tested in worker only; no /discover check or pause/resume/close in the UI |
-| 3 | Applicant review e2e | PARTIAL | Accept is e2e; decline API-only; creator-side state/notification not checked in the UI |
-| 4 | Persistence read-back | PARTIAL | Not every builder field read back from the row |
-| 5 | Role matrix | PARTIAL | No full endpoint × role matrix (key cases tested) |
-| 6 | Tenant isolation / IDOR | MET | |
-| 7 | Agency scope | MET | |
-| 8 | Private campaigns | MET | |
-| 9 | Visibility of pre-activation states | MET | |
-| 10 | Transition tables | MET | `end` FEATURE_DISABLED (D-031) |
-| 11 | Activation guard | MET | |
-| 12 | Scheduling idempotency | MET | |
-| 13 | Optimistic concurrency | MET | |
-| 14 | Immutable rule versions | MET | |
-| 15 | Reward model exclusivity | MET | |
-| 16 | Money format / minimum budget | MET | fee labels changed by D-028 (unconfigured) |
-| 17 | Join checks | MET | |
-| 18 | Application transitions | MET | |
-| 19 | Idempotency on mutations | MET | |
-| 20 | Audit rows | PARTIAL | Not every lifecycle transition has its own audit assertion |
-| 21 | Notifications | PARTIAL | `campaign_recommendation` declared but never emitted |
-| 22 | Sandbox guards | MET | config refusal + routes off + production boot check + DB CHECK |
-| 23 | Simulated labelling | PARTIAL | Simulated-funding badge asserted in one place only |
-| 24 | No ledger/payment tables | MET | |
-| 25 | No fabricated data | MET | |
-| 26 | Discover behaviour | MET | |
-| 27 | Uploads | MET | presigned URLs changed by D-025 (authorised API routes) |
-| 28 | Responsive | MET | |
-| 29 | Accessibility | PARTIAL | axe light+dark on every screen (public site light-only by design); no keyboard-only completion, focus-trap/return or 44 px tests; manual screen-reader and dark contrast review not done |
-| 30 | Loading/empty/error states | PARTIAL | Loading/error tested on discover, creator campaigns, brand dashboard only |
-| 31 | Gated features | PARTIAL | API answers FEATURE_DISABLED for all four; UI hiding/labelling not asserted |
-| 32 | Support internal notes / attachments | MET | |
-| 33 | Regression + traceability | MET | results below; matrix rows updated |
+| 1 | Creator journey e2e | MET | journeys.spec.ts: one continuous run register → verify → onboarding (3 skipped) → simulated connection → discover filters → detail → join → my campaigns → save/unsave → apply → withdraw |
+| 2 | Brand journey e2e | MET | brand-journey.spec.ts: org + brand → 8-step builder (If-Match autosave) → reload restores every field → submit → admin approval with re-auth → labelled simulated funding → publish → scheduling job (run-once CLI) → /discover → pause/resume/close in the UI |
+| 3 | Applicant review e2e | MET | journeys.spec.ts: accept and decline-with-reason in the UI; creator sees both states and notifications |
+| 4 | Persistence read-back | MET | builder-persistence.integration.test.ts: every builder field of all 8 steps from the DB and via GET; applications, memberships, bookmarks, tickets, preferences |
+| 5 | Role matrix | **PARTIAL** | role-matrix.integration.test.ts: 1,016 cells (63 org endpoints × 10 actors, admin review × 15 actors, 149-route isolation sweep). Not MET because three expectations are open decisions (D-034: moderator/member read grants, risk-reviewer suspend, reasons on admin approve/reinstate); the test encodes current behaviour |
+| 6 | Tenant isolation / IDOR | MET | role-matrix isolation sweep: 149 org-B :id routes × owner A and A's agency → 404, B rows unchanged |
+| 7 | Agency scope | MET | creators-agency, role-matrix |
+| 8 | Private campaigns | MET | marketplace, security-review (F1, F12) |
+| 9 | Pre-activation visibility | MET | marketplace (by id, slug, rules, assets) |
+| 10 | Transition tables | MET | campaigns (exhaustive), marketplace-applications (terminal states); `end` FEATURE_DISABLED (D-031); C22 added (D-033) |
+| 11 | Activation guard | MET | campaigns, worker campaign-jobs |
+| 12 | Scheduling idempotency | MET | worker campaign-jobs |
+| 13 | Optimistic concurrency | MET | campaigns, applications, brands (F13) |
+| 14 | Immutable rule versions | MET | database phase2, campaigns (member keeps v1) |
+| 15 | Reward model exclusivity | MET | campaigns |
+| 16 | Money format / minimum budget | MET | campaigns (min budget from platform_settings); fee labels changed by D-028 |
+| 17 | Join checks | MET | marketplace-joining |
+| 18 | Application transitions | MET | marketplace-applications |
+| 19 | Idempotency on mutations | MET | campaigns (create, cancel), applications, creators-agency |
+| 20 | Audit rows | MET | audit-transitions.integration.test.ts: every lifecycle/admin action with actor, before/after, from/to/reason, requestId |
+| 21 | Notifications | MET | engagement; campaign_recommendation explicitly gated (notification-gating.integration.test.ts, gated-features.spec.ts) |
+| 22 | Sandbox guards | MET | config, boot-checks (production refuses simulated rows), DB CHECKs |
+| 23 | Simulated labelling | MET | e2e label assertions on every interface showing simulated funding or connections; copy lint |
+| 24 | No ledger/payment tables | MET | database phase2 |
+| 25 | No fabricated data | MET | marketplace, creators |
+| 26 | Discover behaviour | MET | creator-marketplace, states |
+| 27 | Uploads | MET | files (10 MB, signature, scan); presigned URLs changed by D-025 |
+| 28 | Responsive | MET | phase2-a11y (every screen at 9 widths; sticky summary; mobile bottom action) |
+| 29 | Accessibility | **PARTIAL** | Automated: axe light+dark on every screen, keyboard-only builder/drawer/join/apply/ticket, dialog focus trap and return, 44 px targets on 33 screens, reduced motion (keyboard-targets, phase2-a11y, buttons-motion). Missing: the MANUAL recorded screen-reader pass of journeys 1-3 (cannot be done by automation) and the manual dark-theme contrast review (D-007a) |
+| 30 | Loading/empty/error states, no dead buttons | MET | states.spec (16 screens incl. retry and recovery), empty-states.spec (9 lists), buttons-motion.spec (24 screens) |
+| 31 | Gated features | MET | gated-features.spec (UI) + API tests |
+| 32 | Support internal notes / attachments | MET | engagement |
+| 33 | Regression + traceability | MET | results above; FEATURE_MATRIX updated |
 
 ## Session log
 
@@ -127,18 +129,29 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 8. Acceptance-criteria audit (read-only agent): 9 MET / 24 PARTIAL at first. Closed gaps with tests (`35087f4`, agent-written, test-only), a production boot check refusing simulated data (`b13b5c6`), remaining-route 9-width/axe sweeps incl. dark for agency/admin, loading/error state e2e, and a gated agency fee-tier route (`295c516`). Now 22 MET / 11 PARTIAL.
 9. Disk: **1.5 GB free** (down from 2.3 GB). No installs or cache clearing done.
 
+### Session 5 — 2026-11-28 (Phase 2 closure audit; no Phase 3 work)
+1. Verified state: clean tree on `feat/clipx-marketplace` at `2f424c6`; disk 7.1 GB free at start.
+2. F5, F12, F13 implemented and tested (`25b51f8`, D-033): asset lock and post-approval re-review (C22), random slug suffix with identical 404s, brand If-Match + VERSION_CONFLICT.
+3. Phase 1 checkpoint repaired without rewriting history: branch `checkpoint/phase-1-corrected`, tag `phase-1-corrected` (`2898245`), 444 rows, counts equal the closure record. Root cause: `re.S` in the closure script's summary regex.
+4. OpenAPI completed for every implemented route + drift test (`f43a561`); stale Phase 1 auth rate-limit text corrected.
+5. Criteria gaps closed with parallel agents and integrated: role matrix/isolation/builder/audit (`8508ca8`), browser journeys, keyboard, 44 px, states, gated UI, recommendation gating (`9e16b8c`), dead buttons and reduced motion (`863de13`), empty states (`0c53bba`).
+6. Defects found and fixed: WIN1252 test databases (Hindi text → 500), invitation and funding audit rows without from/to, Dialog focus trap, sub-44 px targets, disabled pagination without a reason.
+7. Docs: D-033, D-034, STATE_MACHINES C22, PERMISSIONS_MATRIX §8, DEPLOYMENT (UTF-8, boot refusals), ARCHITECTURE, FEATURE_MATRIX, this file, SESSION_HANDOFF.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Phase 2 review and approval to proceed; open choices F5 (asset changes after approval), F12 (slug existence hint), F13 (brand PATCH concurrency); merge/tag strategy for Phase 2 | User |
-| B-8 | No Docker / Redis on dev machine; disk **1.5 GB free** (builds and e2e still fit, new installs do not) | User (BIOS virtualization + Docker Desktop, or free disk) |
+| B-7 | Phase 2 approval; three permission decisions (D-034: moderator/member read grants, risk-reviewer suspend, reasons on admin approve/reinstate); merge/tag strategy for Phase 2; whether `main` should move to `phase-1-corrected` | User |
+| B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
+| B-10 | Local dev database `.local/pg` is WIN1252: re-create as UTF-8 (deletes local dev data) | User |
+| B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
 | B-9 | No git remote, so CI never ran | User (create remote when ready) |
 
 ## Known defects / limitations
-Tracked in `docs/FEATURE_MATRIX.md` ("Phase 1 follow-up tracking" table) and the Phase 2 report. Most important open items: CSP `'unsafe-inline'` (G-03), in-memory rate limits (Redis before multiple instances), admin 2FA (production gate for approvals), client-IP topology to verify before production, legal texts unpublished, uploads local-only (no S3/presigned URLs/real scanner), OpenAPI not yet describing Phase 2 endpoints, Storybook dev-only audit advisories, dark palette needs a manual contrast review.
+Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite uses about 45 of the 60 email verifications allowed per IP per hour, so new specs must reuse sessions (`useSession`); the role matrix encodes three behaviours awaiting decision (D-034).
 
 ## Exact next action
-**Stop.** Phase 2 report delivered; wait for the user's explicit decision. Do not start Phase 3. If the user asks for Phase 2 gap work first, start from the PARTIAL acceptance criteria and the open items above.
+**Stop.** The Phase 2 closure audit report has been delivered; wait for the user's explicit decision. Do not start Phase 3, real social integrations, payouts or the ledger.

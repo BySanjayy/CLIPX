@@ -43,14 +43,14 @@ export const CAMPAIGN_STATUSES = [
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 
 /**
- * Allowed transitions (STATE_MACHINES §1, ids C1..C21). Anything not listed is rejected
+ * Allowed transitions (STATE_MACHINES §1, ids C1..C22). Anything not listed is rejected
  * with 409. SUSPENDED → previous state (C18) is handled by the reinstate action.
  * SETTLING/COMPLETED transitions (C12, C13) need Phase 3 obligations and are not reachable yet.
  */
 export const CAMPAIGN_TRANSITIONS: Record<CampaignStatus, readonly CampaignStatus[]> = {
   DRAFT: ['PENDING_REVIEW', 'CANCELLED'],
   PENDING_REVIEW: ['APPROVED', 'FUNDING_REQUIRED', 'REJECTED', 'CANCELLED', 'SUSPENDED'],
-  // PENDING_REVIEW from APPROVED / FUNDING_REQUIRED / SCHEDULED: C21, a material asset change
+  // PENDING_REVIEW from APPROVED / FUNDING_REQUIRED / SCHEDULED: C22, a material asset change
   // after approval invalidates the approval (F5); it is a side effect, not a brand action.
   APPROVED: ['FUNDING_REQUIRED', 'SCHEDULED', 'CANCELLED', 'SUSPENDED', 'PENDING_REVIEW'],
   FUNDING_REQUIRED: ['SCHEDULED', 'CANCELLED', 'SUSPENDED', 'PENDING_REVIEW'],
