@@ -1,0 +1,614 @@
+'use client';
+
+import Link from 'next/link';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useState } from 'react';
+import { Bell } from 'lucide-react';
+import {
+  NOTIFICATION_TYPES,
+  STAFF_TICKET_STATUSES,
+  TICKET_CATEGORIES,
+  type NotificationDto,
+  type NotificationPreferencesDto,
+  type TicketDetailDto,
+  type TicketDto,
+} from '@clipx/contracts';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+  Skeleton,
+  Switch,
+  Textarea,
+  useToast,
+} from '@clipx/ui';
+import { formatIst } from '@clipx/utilities/time-format';
+import { api, ApiError, idempotencyKey } from '@/lib/api';
+
+const human = (s: string) =>
+  s
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/^\w/, (c) => c.toUpperCase());
+const when = (iso: string) => `${formatIst(new Date(iso))} IST`;
+const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+
+/** Header bell with the real unread count (polled every 60 s; MS §41). */
+export function NotificationBell({ href }: { href: string }) {
+  const q = useQuery({
+    queryKey: ['notifications', 'unread'],
+    queryFn: () => api<{ count: number }>('/notifications/unread-count'),
+    refetchInterval: 60_000,
+  });
+  const count = q.data?.count ?? 0;
+  return (
+    <Link
+      href={href}
+      className="relative inline-flex size-10 items-center justify-center rounded-control text-fg-secondary hover:bg-surface-muted"
+      aria-label={count ? `Notifications, ${count} unread` : 'Notifications'}
+    >
+      <Bell className="size-5" aria-hidden />
+      {count > 0 && (
+        <span className="absolute right-1 top-1 min-w-4 rounded-full bg-danger-fill px-1 text-center text-[10px] font-bold leading-4 text-white">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+export function NotificationsScreen() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const list = useQuery({
+    queryKey: ['notifications', 'list', unreadOnly],
+    queryFn: () =>
+      api<NotificationDto[]>(`/notifications?limit=50${unreadOnly ? '&unreadOnly=true' : ''}`),
+  });
+  const prefs = useQuery({
+    queryKey: ['notification-preferences'],
+    queryFn: () => api<NotificationPreferencesDto>('/notification-preferences'),
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['notifications'] });
+  const read = useMutation({
+    mutationFn: (id: string) => api(`/notifications/${id}/read`, { method: 'POST' }),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/notifications/${id}`, { method: 'DELETE' }),
+    onSuccess: refresh,
+  });
+  const readAll = useMutation({
+    mutationFn: () => api('/notifications/read-all', { method: 'POST' }),
+    onSuccess: refresh,
+  });
+  const setPref = useMutation({
+    mutationFn: (p: { type: string; inApp?: boolean; email?: boolean }) =>
+      api('/notification-preferences', { method: 'PATCH', body: { preferences: [p] } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notification-preferences'] }),
+    onError: (e) => toast(errText(e, 'Could not save the preference.'), 'danger'),
+  });
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">Notifications</h1>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2 text-sm text-fg-secondary">
+            <Switch checked={unreadOnly} onCheckedChange={setUnreadOnly} label="Show unread only" />
+            Unread only
+          </label>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => readAll.mutate()}
+            loading={readAll.isPending}
+          >
+            Mark all read
+          </Button>
+        </div>
+      </div>
+      {list.isLoading && <Skeleton className="h-32" />}
+      {list.error && <Alert tone="danger">Could not load notifications.</Alert>}
+      {list.data?.length === 0 && (
+        <EmptyState
+          title="No notifications"
+          description="Updates about your campaigns, applications and support requests appear here."
+        />
+      )}
+      <ul className="flex flex-col gap-2">
+        {list.data?.map((n) => (
+          <li key={n.id}>
+            <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
+              <div className="min-w-0 flex-1">
+                <p className="flex items-center gap-2 font-medium text-fg">
+                  {!n.readAt && (
+                    <span className="size-2 rounded-full bg-primary" aria-label="Unread" />
+                  )}
+                  {n.title}
+                </p>
+                <p className="mt-1 text-sm text-fg-secondary">{n.body}</p>
+                <p className="mt-1 text-xs text-fg-muted">{when(n.createdAt)}</p>
+              </div>
+              <div className="flex gap-2">
+                {!n.readAt && (
+                  <Button variant="ghost" size="sm" onClick={() => read.mutate(n.id)}>
+                    Mark read
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => remove.mutate(n.id)}
+                  aria-label={`Delete notification: ${n.title}`}
+                >
+                  Delete
+                </Button>
+              </div>
+            </Card>
+          </li>
+        ))}
+      </ul>
+      <Card className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold text-fg">Preferences</h2>
+        <p className="text-sm text-fg-secondary">
+          Choose how you hear about each kind of update. SMS is not available yet.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Notification preferences</caption>
+            <thead className="text-fg-secondary">
+              <tr>
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  Type
+                </th>
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  In app
+                </th>
+                <th scope="col" className="py-2 font-medium">
+                  Email
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {(prefs.data?.preferences ?? [])
+                .filter((p) => (NOTIFICATION_TYPES as readonly string[]).includes(p.type))
+                .map((p) => (
+                  <tr key={p.type}>
+                    <td className="py-2 pr-4 text-fg">{human(p.type)}</td>
+                    <td className="py-2 pr-4">
+                      <Switch
+                        checked={p.inApp}
+                        label={`${human(p.type)} in app`}
+                        onCheckedChange={(v) => setPref.mutate({ type: p.type, inApp: v })}
+                      />
+                    </td>
+                    <td className="py-2">
+                      <Switch
+                        checked={p.email}
+                        label={`${human(p.type)} by email`}
+                        onCheckedChange={(v) => setPref.mutate({ type: p.type, email: v })}
+                      />
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const statusTone = (s: string) =>
+  (s === 'RESOLVED' || s === 'CLOSED' ? 'success' : s === 'ESCALATED' ? 'warning' : 'info') as
+    'success' | 'warning' | 'info';
+
+export function SupportScreen({ basePath }: { basePath: string }) {
+  const params = useSearchParams();
+  const ticketId = params.get('ticket');
+  return ticketId ? (
+    <TicketThread id={ticketId} basePath={basePath} />
+  ) : (
+    <TicketList basePath={basePath} />
+  );
+}
+
+function TicketList({ basePath }: { basePath: string }) {
+  const qc = useQueryClient();
+  const router = useRouter();
+  const tickets = useQuery({
+    queryKey: ['tickets'],
+    queryFn: () => api<TicketDto[]>('/support/tickets?limit=50'),
+  });
+  const [form, setForm] = useState({ category: 'OTHER', subject: '', body: '' });
+  const [error, setError] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: () =>
+      api<TicketDto>('/support/tickets', {
+        method: 'POST',
+        body: form,
+        headers: { 'Idempotency-Key': idempotencyKey() },
+      }),
+    onSuccess: (t) => {
+      void qc.invalidateQueries({ queryKey: ['tickets'] });
+      router.push(`${basePath}?ticket=${t.id}`);
+    },
+    onError: (e) => setError(errText(e, 'Could not create the request.')),
+  });
+  return (
+    <div className="flex max-w-3xl flex-col gap-6">
+      <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">Support</h1>
+      <Card>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setError(null);
+            create.mutate();
+          }}
+        >
+          <h2 className="text-lg font-semibold text-fg">New request</h2>
+          {error && <Alert tone="danger">{error}</Alert>}
+          <Field id="t-category" label="Category">
+            {(p) => (
+              <Select
+                {...p}
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+              >
+                {TICKET_CATEGORIES.filter((c) => c !== 'REPORT_CAMPAIGN').map((c) => (
+                  <option key={c} value={c}>
+                    {human(c)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field id="t-subject" label="Subject">
+            {(p) => (
+              <Input
+                {...p}
+                required
+                minLength={3}
+                maxLength={160}
+                value={form.subject}
+                onChange={(e) => setForm({ ...form, subject: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field id="t-body" label="How can we help?">
+            {(p) => (
+              <Textarea
+                {...p}
+                required
+                value={form.body}
+                onChange={(e) => setForm({ ...form, body: e.target.value })}
+              />
+            )}
+          </Field>
+          <Button type="submit" className="self-start" loading={create.isPending}>
+            Send request
+          </Button>
+        </form>
+      </Card>
+      <section aria-labelledby="my-tickets">
+        <h2 id="my-tickets" className="mb-3 text-lg font-semibold text-fg">
+          Your requests
+        </h2>
+        {tickets.isLoading && <Skeleton className="h-24" />}
+        {tickets.data?.length === 0 && <EmptyState title="No support requests yet" />}
+        <ul className="flex flex-col gap-2">
+          {tickets.data?.map((t) => (
+            <li key={t.id}>
+              <Link
+                href={`${basePath}?ticket=${t.id}`}
+                className="block rounded-card border border-line bg-surface p-4 hover:border-primary"
+              >
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-fg">{t.subject}</span>
+                  <Badge tone={statusTone(t.status)}>{human(t.status)}</Badge>
+                </span>
+                <span className="mt-1 block text-xs text-fg-muted">
+                  {human(t.category)} · updated {when(t.updatedAt)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function TicketThread({ id, basePath }: { id: string; basePath: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const t = useQuery({
+    queryKey: ['ticket', id],
+    queryFn: () => api<TicketDetailDto>(`/support/tickets/${id}`),
+  });
+  const [body, setBody] = useState('');
+  const reply = useMutation({
+    mutationFn: () => api(`/support/tickets/${id}/messages`, { method: 'POST', body: { body } }),
+    onSuccess: () => {
+      setBody('');
+      void qc.invalidateQueries({ queryKey: ['ticket', id] });
+    },
+    onError: (e) => toast(errText(e, 'Could not send the reply.'), 'danger'),
+  });
+  const close = useMutation({
+    mutationFn: () => api(`/support/tickets/${id}/close`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ticket', id] }),
+  });
+  if (t.isLoading) return <Skeleton className="h-48" />;
+  if (t.error || !t.data) return <Alert tone="danger">This request could not be found.</Alert>;
+  const closed = t.data.status === 'CLOSED';
+  return (
+    <div className="flex max-w-3xl flex-col gap-4">
+      <Link href={basePath} className="text-sm text-primary-ink underline">
+        Back to support
+      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight text-fg">{t.data.subject}</h1>
+        <Badge tone={statusTone(t.data.status)}>{human(t.data.status)}</Badge>
+      </div>
+      <ol className="flex flex-col gap-3" aria-label="Conversation">
+        {t.data.messages.map((m) => (
+          <li key={m.id}>
+            <Card className={m.authorRole === 'staff' ? 'border-primary p-4' : 'p-4'}>
+              <p className="text-xs font-semibold text-fg-muted">
+                {m.authorRole === 'staff' ? 'Support team' : 'You'} · {when(m.createdAt)}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-fg">{m.body}</p>
+            </Card>
+          </li>
+        ))}
+      </ol>
+      {!closed && (
+        <Card>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              reply.mutate();
+            }}
+          >
+            <Field id="reply" label="Reply">
+              {(p) => (
+                <Textarea {...p} required value={body} onChange={(e) => setBody(e.target.value)} />
+              )}
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" loading={reply.isPending}>
+                Send reply
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => close.mutate()}
+                loading={close.isPending}
+              >
+                Close request
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+export function ReferralsScreen() {
+  const toast = useToast();
+  const r = useQuery({
+    queryKey: ['referrals'],
+    queryFn: () =>
+      api<{
+        code: string;
+        shareLink: string;
+        attributedCount: number;
+        rewards: { status: string };
+      }>('/referrals/me'),
+  });
+  return (
+    <div className="flex max-w-2xl flex-col gap-6">
+      <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">Referrals</h1>
+      {r.isLoading && <Skeleton className="h-32" />}
+      {r.data && (
+        <Card className="flex flex-col gap-4">
+          <p className="text-sm text-fg-secondary">
+            Share your link. People who sign up with it are attributed to you.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input readOnly value={r.data.shareLink} aria-label="Your referral link" />
+            <Button
+              variant="secondary"
+              onClick={() =>
+                navigator.clipboard?.writeText(r.data!.shareLink).then(
+                  () => toast('Link copied', 'success'),
+                  () => toast('Copy failed', 'danger'),
+                )
+              }
+            >
+              Copy link
+            </Button>
+          </div>
+          <dl className="grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt className="text-fg-muted">Your code</dt>
+              <dd className="font-mono font-semibold text-fg">{r.data.code}</dd>
+            </div>
+            <div>
+              <dt className="text-fg-muted">Sign-ups attributed</dt>
+              <dd className="tabular font-semibold text-fg">{r.data.attributedCount}</dd>
+            </div>
+          </dl>
+          <Alert tone="info">
+            Referral rewards are not available yet. Attribution is recorded so it can be honoured if
+            a rewards programme launches with approved terms.
+          </Alert>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+interface AdminTicket extends TicketDetailDto {
+  messages: (TicketDetailDto['messages'][number] & { isInternal?: boolean })[];
+}
+
+export function AdminSupportScreen() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [status, setStatus] = useState('');
+  const [selected, setSelected] = useState<string | null>(null);
+  const queue = useQuery({
+    queryKey: ['admin-tickets', status],
+    queryFn: () =>
+      api<TicketDto[]>(`/admin/support/tickets?limit=50${status ? `&status=${status}` : ''}`),
+  });
+  const detail = useQuery({
+    queryKey: ['admin-ticket', selected],
+    queryFn: () => api<AdminTicket>(`/admin/support/tickets/${selected}`),
+    enabled: !!selected,
+  });
+  const [body, setBody] = useState('');
+  const [internal, setInternal] = useState(false);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['admin-tickets'] });
+    void qc.invalidateQueries({ queryKey: ['admin-ticket', selected] });
+  };
+  const send = useMutation({
+    mutationFn: () =>
+      api(`/admin/support/tickets/${selected}/messages`, {
+        method: 'POST',
+        body: { body, isInternal: internal },
+      }),
+    onSuccess: () => {
+      setBody('');
+      refresh();
+    },
+    onError: (e) => toast(errText(e, 'Could not send.'), 'danger'),
+  });
+  const setTicketStatus = useMutation({
+    mutationFn: (s: string) =>
+      api(`/admin/support/tickets/${selected}/status`, {
+        method: 'POST',
+        body: { status: s, expectedVersion: detail.data!.version },
+      }),
+    onSuccess: refresh,
+    onError: (e) => toast(errText(e, 'Could not change status.'), 'danger'),
+  });
+  if (
+    queue.error instanceof ApiError &&
+    (queue.error.status === 403 || queue.error.status === 401)
+  ) {
+    return <Alert tone="danger">You do not have access to the support queue.</Alert>;
+  }
+  return (
+    <div className="grid gap-6 lg:grid-cols-[22rem_1fr]">
+      <section aria-labelledby="queue-title" className="flex flex-col gap-3">
+        <h1 id="queue-title" className="text-2xl font-bold tracking-tight text-fg">
+          Support queue
+        </h1>
+        <Field id="q-status" label="Status">
+          {(p) => (
+            <Select {...p} value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">All</option>
+              {['OPEN', ...STAFF_TICKET_STATUSES].map((s) => (
+                <option key={s} value={s}>
+                  {human(s)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        {queue.data?.length === 0 && <EmptyState title="Queue is empty" />}
+        <ul className="flex flex-col gap-2">
+          {queue.data?.map((t) => (
+            <li key={t.id}>
+              <button
+                type="button"
+                onClick={() => setSelected(t.id)}
+                aria-pressed={selected === t.id}
+                className="w-full rounded-card border border-line bg-surface p-3 text-left hover:border-primary aria-pressed:border-primary"
+              >
+                <span className="block font-medium text-fg">{t.subject}</span>
+                <span className="text-xs text-fg-muted">
+                  {human(t.category)} · {human(t.status)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section aria-label="Ticket detail">
+        {!selected && <EmptyState title="Select a ticket" />}
+        {detail.data && (
+          <div className="flex flex-col gap-3">
+            <h2 className="text-xl font-semibold text-fg">{detail.data.subject}</h2>
+            <div className="flex flex-wrap gap-2">
+              {STAFF_TICKET_STATUSES.filter((s) => s !== detail.data!.status).map((s) => (
+                <Button
+                  key={s}
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setTicketStatus.mutate(s)}
+                >
+                  Mark {human(s).toLowerCase()}
+                </Button>
+              ))}
+            </div>
+            <ol className="flex flex-col gap-2" aria-label="Conversation">
+              {detail.data.messages.map((m) => (
+                <li key={m.id}>
+                  <Card className="p-3">
+                    <p className="text-xs font-semibold text-fg-muted">
+                      {m.authorRole === 'staff' ? 'Staff' : 'Requester'}
+                      {m.isInternal ? ' · internal note (not visible to the requester)' : ''} ·{' '}
+                      {when(m.createdAt)}
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-fg">{m.body}</p>
+                  </Card>
+                </li>
+              ))}
+            </ol>
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send.mutate();
+              }}
+            >
+              <Field id="staff-msg" label={internal ? 'Internal note' : 'Reply to requester'}>
+                {(p) => (
+                  <Textarea
+                    {...p}
+                    required
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                  />
+                )}
+              </Field>
+              <label className="flex items-center gap-2 text-sm text-fg">
+                <Switch checked={internal} onCheckedChange={setInternal} label="Internal note" />{' '}
+                Internal note
+              </label>
+              <Button type="submit" className="self-start" loading={send.isPending}>
+                {internal ? 'Add note' : 'Send reply'}
+              </Button>
+            </form>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

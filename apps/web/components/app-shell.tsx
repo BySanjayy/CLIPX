@@ -15,6 +15,7 @@ import {
   CURRENT_BUILD_PHASE,
   MOBILE_TABS,
 } from '@/lib/nav';
+import { NotificationBell } from './engagement-screens';
 import { useMe, useWorkspaces } from './use-me';
 
 type Area = 'creator' | 'brand' | 'agency' | 'admin';
@@ -168,6 +169,9 @@ export function AppShell({ area, children }: { area: Area; children: React.React
                 ))}
               </select>
             </label>
+          )}
+          {area !== 'admin' && (
+            <NotificationBell href={`/${area === 'agency' ? 'brand' : area}/notifications`} />
           )}
           <span className="hidden text-sm text-fg-secondary md:inline">{me.data.displayName}</span>
           <Button variant="ghost" size="sm" onClick={() => void logout()}>
