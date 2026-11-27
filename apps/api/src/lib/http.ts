@@ -60,3 +60,21 @@ export function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S
 }
 
 export const iso = (d: Date) => d.toISOString();
+
+/**
+ * Optimistic concurrency (F13): the client sends the version it last read as `If-Match: <n>`
+ * (a weak `W/"n"` form is accepted). Missing or malformed is a 400, never a silent overwrite.
+ */
+export function requireIfMatch(req: Request): number {
+  const v = Number(req.get('if-match')?.replace(/^W\//, '').replace(/"/g, ''));
+  if (!Number.isInteger(v) || v < 1 || v > 2_147_483_647) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      'If-Match header with the current version is required.',
+      {
+        fields: { 'If-Match': 'Required' },
+      },
+    );
+  }
+  return v;
+}

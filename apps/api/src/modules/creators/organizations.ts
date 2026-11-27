@@ -98,10 +98,15 @@ export async function updateBrand(
   organizationId: string,
   brandId: string,
   input: z.infer<typeof updateBrandSchema>,
+  expectedVersion: number,
 ): Promise<BrandDto> {
+  const conflict = (currentVersion: number) =>
+    new AppError('VERSION_CONFLICT', undefined, { currentVersion });
   return ctx.db.$transaction(async (tx) => {
     const brand = await tx.organizationBrand.findFirst({ where: { id: brandId, organizationId } });
     if (!brand) throw new AppError('NOT_FOUND');
+    // F13: a stale editor never overwrites a newer save (checked again in the guarded UPDATE).
+    if (brand.version !== expectedVersion) throw conflict(brand.version);
     if (input.logoFileId) {
       await assertUsableFile(tx, input.logoFileId, { organizationId }, 'brand_logo', 'logoFileId');
     }
@@ -120,7 +125,15 @@ export async function updateBrand(
         : {}),
       version: { increment: 1 },
     };
-    const updated = await tx.organizationBrand.update({ where: { id: brand.id }, data });
+    const guarded = await tx.organizationBrand.updateMany({
+      where: { id: brand.id, version: expectedVersion },
+      data: data as Prisma.OrganizationBrandUpdateManyMutationInput,
+    });
+    if (guarded.count !== 1) {
+      const now = await tx.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } });
+      throw conflict(now.version);
+    }
+    const updated = await tx.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } });
     await audit(tx, req, {
       action:
         'archivedAt' in after

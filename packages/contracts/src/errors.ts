@@ -30,6 +30,8 @@ export const ERROR_CODES = [
   'CAMPAIGN_NOT_FUNDED',
   'CAMPAIGN_BUDGET_EXHAUSTED',
   'CAMPAIGN_VERSION_CONFLICT',
+  'VERSION_CONFLICT',
+  'ASSETS_LOCKED',
   'ALREADY_JOINED',
   'APPLICATION_REQUIRED',
   'CREATOR_NOT_ELIGIBLE',
@@ -80,6 +82,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   CAMPAIGN_NOT_FUNDED: 422,
   CAMPAIGN_BUDGET_EXHAUSTED: 422,
   CAMPAIGN_VERSION_CONFLICT: 409,
+  VERSION_CONFLICT: 409,
+  ASSETS_LOCKED: 409,
   ALREADY_JOINED: 409,
   APPLICATION_REQUIRED: 422,
   CREATOR_NOT_ELIGIBLE: 422,
@@ -125,4 +129,7 @@ export const ERROR_MESSAGES: Partial<Record<ErrorCode, string>> = {
   SOCIAL_ACCOUNT_NOT_CONNECTED:
     'Connect a supported social account to join. Platform connections launch with social integrations.',
   UPLOAD_REJECTED: 'This file was rejected.',
+  VERSION_CONFLICT:
+    'Someone else changed this first. Reload to see the latest version, then try again.',
+  ASSETS_LOCKED: 'Campaign files cannot be changed in the current campaign state.',
 };

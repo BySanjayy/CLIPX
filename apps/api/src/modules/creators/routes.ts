@@ -17,7 +17,7 @@ import {
 } from '@clipx/contracts';
 import { z } from 'zod';
 import type { AppContext } from '../../context';
-import { AppError, parse, send } from '../../lib/http';
+import { AppError, parse, requireIfMatch, send } from '../../lib/http';
 import { withIdempotency } from '../../lib/idempotency';
 import { requireOrgAccess } from '../../lib/org-access';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth';
@@ -203,8 +203,11 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
   r.patch('/:id/brands/:brandId', async (req, res) => {
     const { id, brandId } = parse(brandParam, req.params);
     const input = parse(updateBrandSchema, req.body);
+    // Authorization first: outsiders get 404 and members without the permission 403,
+    // whatever headers they send.
     await requireOrgAccess(ctx, req, id, 'org:brands:manage');
-    send(req, res, 200, await orgs.updateBrand(ctx, req, id, brandId, input));
+    const expectedVersion = requireIfMatch(req);
+    send(req, res, 200, await orgs.updateBrand(ctx, req, id, brandId, input, expectedVersion));
   });
 
   // ── Dashboard, analytics, activity (MS §14, §34) ──

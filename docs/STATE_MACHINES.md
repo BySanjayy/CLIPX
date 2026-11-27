@@ -48,6 +48,7 @@ Terminal: `ARCHIVED`. Effectively final (only → ARCHIVED): `COMPLETED`, `CANCE
 | C18 | SUSPENDED | previous state | admin reinstate | PA | Investigation resolved | outbox | P (SM-C4; no endpoint in MS §38) |
 | C19 | SUSPENDED | CANCELLED | admin decision | PA (+FA for refunds) | as C16 | as C16 | P |
 | C20 | REJECTED | DRAFT | brand edits to resubmit | BO, BA | — | — | P (SM-C5) |
+| C21 | APPROVED, FUNDING_REQUIRED, SCHEDULED | PENDING_REVIEW | side effect of `POST /campaigns/:id/assets` or `DELETE /campaigns/:id/assets/:assetId` (not a brand action) | BO, BA, agency owner/manager (`campaign:update`) | A material asset change after approval (F5, D-033). Assets are locked (409 `ASSETS_LOCKED`) in PENDING_REVIEW and every live or final state | audit `campaign.approval_invalidated` (from, to, reason, requestId); outbox `campaign.pending_review`; review fields cleared | S (2026-11-28) |
 | C21 | CANCELLED, REJECTED | ARCHIVED | archive | BO, BA, PA | No open obligations | — | P |
 | — | DRAFT | (soft deleted) | `DELETE /campaigns/:id` | BO, BA | Never funded (BR-210) | `deleted_at` set | S (not a state) |
 
@@ -58,6 +59,9 @@ stateDiagram-v2
     PENDING_REVIEW --> APPROVED : admin approve
     PENDING_REVIEW --> REJECTED : admin reject
     REJECTED --> DRAFT : edit (proposed)
+    APPROVED --> PENDING_REVIEW : asset change (C21)
+    FUNDING_REQUIRED --> PENDING_REVIEW : asset change (C21)
+    SCHEDULED --> PENDING_REVIEW : asset change (C21)
     APPROVED --> FUNDING_REQUIRED : not funded
     APPROVED --> SCHEDULED : publish, already funded (proposed)
     FUNDING_REQUIRED --> SCHEDULED : funding confirmed + publish

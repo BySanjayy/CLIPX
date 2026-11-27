@@ -270,7 +270,12 @@ function BrandItem({
 
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
-      api<BrandDto>(`/organizations/${orgId}/brands/${brand.id}`, { method: 'PATCH', body }),
+      api<BrandDto>(`/organizations/${orgId}/brands/${brand.id}`, {
+        method: 'PATCH',
+        body,
+        // Optimistic concurrency (F13): a save based on an old copy is refused, never merged.
+        headers: { 'If-Match': String(brand.version) },
+      }),
     onSuccess: (b, body) => {
       setEditing(false);
       setConfirmArchive(false);
@@ -286,6 +291,13 @@ function BrandItem({
     },
     onError: (e) => {
       setConfirmArchive(false);
+      if (e instanceof ApiError && e.code === 'VERSION_CONFLICT') {
+        setError(
+          'Someone else changed this brand while you were editing. The latest version has been loaded; review it and save again.',
+        );
+        onChanged();
+        return;
+      }
       if (e instanceof ApiError) setErrors(e.fields);
       setError(errText(e, 'Could not save the brand.'));
     },

@@ -49,6 +49,60 @@ beforeAll(async () => {
 afterAll(async () => h?.close());
 beforeEach(() => h.rebuild());
 
+describe('F12: campaign slugs and lookups reveal nothing about other organizations', () => {
+  it('slugs always carry a random suffix and hidden campaigns 404 exactly like missing ones', async () => {
+    const rival = await brand(h, 'Rival Brand');
+    const title = `Acme Diwali Launch ${tok()}`;
+    const mk = async (actor: BrandActor) =>
+      (
+        await actor.client
+          .post(
+            '/api/v1/campaigns',
+            { organizationId: actor.orgId, title },
+            { 'Idempotency-Key': `f12-${tok()}` },
+          )
+          .expect(201)
+      ).body.data as { id: string; slug: string };
+    const first = await mk(rival); // a confidential draft in another organization
+    const second = await mk(owner); // same title: the slug shape must not change
+    const shape = /^acme-diwali-launch-sr[a-z0-9]+-[a-z2-9]{8}$/;
+    expect(first.slug).toMatch(shape);
+    expect(second.slug).toMatch(shape);
+    expect(second.slug).not.toBe(first.slug);
+
+    const anon = await h.client();
+    const outsider = await creator(h);
+    const strip = (body: { error: Record<string, unknown> }) => ({ ...body.error, requestId: '' });
+    const priv = await makeCampaign(h, rival, { visibility: 'PRIVATE' });
+    const privRow = await h.db.campaign.findUniqueOrThrow({ where: { id: priv.id } });
+    for (const viewer of [anon, outsider.client, owner.client]) {
+      const missingSlug = await viewer.get(`/api/v1/campaigns/by-slug/${first.slug}x`).expect(404);
+      const missingId = await viewer
+        .get('/api/v1/campaigns/00000000-0000-4000-8000-000000000000')
+        .expect(404);
+      for (const hidden of [
+        await viewer.get(`/api/v1/campaigns/by-slug/${first.slug}`),
+        await viewer.get(`/api/v1/campaigns/by-slug/${privRow.slug}`),
+      ]) {
+        expect(hidden.status).toBe(404);
+        expect(strip(hidden.body)).toEqual(strip(missingSlug.body));
+      }
+      for (const hidden of [
+        await viewer.get(`/api/v1/campaigns/${first.id}`),
+        await viewer.get(`/api/v1/campaigns/${priv.id}`),
+      ]) {
+        expect(hidden.status).toBe(404);
+        expect(strip(hidden.body)).toEqual(strip(missingId.body));
+      }
+    }
+    // Legitimate access is unchanged: the owner reads its draft; public ACTIVE campaigns resolve.
+    await rival.client.get(`/api/v1/campaigns/by-slug/${first.slug}`).expect(200);
+    const pub = await makeCampaign(h, rival, {});
+    const pubRow = await h.db.campaign.findUniqueOrThrow({ where: { id: pub.id } });
+    await anon.get(`/api/v1/campaigns/by-slug/${pubRow.slug}`).expect(200);
+  });
+});
+
 describe('F1: expired assigned invitations', () => {
   it('stop granting visibility and never block a fresh invitation', async () => {
     const handle = tok();
@@ -161,6 +215,78 @@ describe('F4 + F8: file scoping and upload robustness', () => {
     expect(odd.status, JSON.stringify(odd.body)).toBe(201);
     expect(odd.body.data.name).toBe('file');
     expect(await h.db.file.count()).toBe(before + 1);
+  });
+});
+
+describe('F5: approved campaign files never change silently', () => {
+  it('locks files in review and once live; a change after approval sends the campaign back to review', async () => {
+    const fileId = async () => {
+      const r = await upload(owner.client, owner.orgId);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return r.body.data.id as string;
+    };
+    const add = (id: string, f: string) =>
+      owner.client.post(`/api/v1/campaigns/${id}/assets`, {
+        fileId: f,
+        kind: 'SOURCE_MATERIAL',
+        access: 'PUBLIC',
+      });
+    const status = async (id: string) => h.db.campaign.findUniqueOrThrow({ where: { id } });
+
+    // Before approval: free edits.
+    const draft = await makeCampaign(h, owner, { status: 'DRAFT' });
+    const a1 = await add(draft.id, await fileId());
+    expect(a1.status).toBe(201);
+    await owner.client.del(`/api/v1/campaigns/${draft.id}/assets/${a1.body.data.id}`).expect(204);
+    expect((await status(draft.id)).status).toBe('DRAFT');
+
+    // In review and once live: refused, nothing written.
+    for (const st of ['PENDING_REVIEW', 'ACTIVE', 'PAUSED', 'SUBMISSIONS_CLOSED'] as const) {
+      const c = await makeCampaign(h, owner, { status: st });
+      const before = await h.db.campaignAsset.count({ where: { campaignId: c.id } });
+      const r = await add(c.id, await fileId());
+      expect(r.status, st).toBe(409);
+      expect(r.body.error.code).toBe('ASSETS_LOCKED');
+      expect(r.body.error.details).toEqual({ status: st });
+      expect(await h.db.campaignAsset.count({ where: { campaignId: c.id } })).toBe(before);
+      expect((await status(c.id)).status).toBe(st);
+    }
+    const live = await makeCampaign(h, owner, { status: 'DRAFT' });
+    const liveAsset = await add(live.id, await fileId());
+    await h.db.campaign.update({ where: { id: live.id }, data: { status: 'ACTIVE' } });
+    const del = await owner.client.del(
+      `/api/v1/campaigns/${live.id}/assets/${liveAsset.body.data.id}`,
+    );
+    expect(del.status).toBe(409);
+    expect(del.body.error.code).toBe('ASSETS_LOCKED');
+
+    // After approval (not yet live): applied, approval invalidated atomically, audited.
+    for (const st of ['APPROVED', 'FUNDING_REQUIRED', 'SCHEDULED'] as const) {
+      const c = await makeCampaign(h, owner, { status: 'DRAFT' });
+      const kept = await add(c.id, await fileId());
+      await h.db.campaign.update({
+        where: { id: c.id },
+        data: { status: st, reviewedAt: new Date(), reviewNote: 'Looks good' },
+      });
+      const v0 = (await status(c.id)).version;
+      const change =
+        st === 'SCHEDULED'
+          ? await owner.client.del(`/api/v1/campaigns/${c.id}/assets/${kept.body.data.id}`)
+          : await add(c.id, await fileId());
+      expect(change.status, st).toBe(st === 'SCHEDULED' ? 204 : 201);
+      const row = await status(c.id);
+      expect(row).toMatchObject({ status: 'PENDING_REVIEW', version: v0 + 1, reviewedAt: null });
+      expect(row.reviewNote).toBeNull();
+      const log = await h.db.auditLog.findFirstOrThrow({
+        where: { entityId: c.id, action: 'campaign.approval_invalidated' },
+      });
+      expect(log.metadata).toMatchObject({ from: st, to: 'PENDING_REVIEW' });
+      expect(log.requestId).toBe(change.headers['x-request-id']);
+      // A second change while back in review is refused until the reviewer decides again.
+      const again = await add(c.id, await fileId());
+      expect(again.status).toBe(409);
+      expect(again.body.error.code).toBe('ASSETS_LOCKED');
+    }
   });
 });
 

@@ -170,12 +170,53 @@ describe('organization brands (MS §34, REQ-34.03)', () => {
     ).toBe(404);
     // IDOR: B's owner cannot reach A's brand through B's own organization id.
     expect(
-      (await B.c.patch(`${API}/organizations/${B.orgId}/brands/${brand.id}`, { name: 'Nope' }))
-        .status,
+      (
+        await B.c.patch(
+          `${API}/organizations/${B.orgId}/brands/${brand.id}`,
+          { name: 'Nope' },
+          { 'If-Match': '1' },
+        )
+      ).status,
     ).toBe(404);
     expect((await h.db.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } })).name).toBe(
       'Matrix',
     );
+  });
+
+  it('F13: refuses stale and unversioned brand edits; concurrent saves never overwrite silently', async () => {
+    const brand = await h.db.organizationBrand.create({
+      data: { organizationId: A.orgId, name: 'Shared', slug: `shared-${uniq()}` },
+    });
+    const url = `${API}/organizations/${A.orgId}/brands/${brand.id}`;
+    const admin = await member(A.orgId, 'brand_admin');
+    // Both editors read version 1.
+    await A.c.patch(url, { name: 'Owner edit' }, { 'If-Match': '1' }).expect(200);
+    const stale = await admin.c.patch(url, { name: 'Admin edit' }, { 'If-Match': '1' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('VERSION_CONFLICT');
+    expect(stale.body.error.details).toEqual({ currentVersion: 2 });
+    const missing = await admin.c.patch(url, { name: 'Admin edit' });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error.details.fields).toEqual({ 'If-Match': 'Required' });
+    let row = await h.db.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } });
+    expect(row).toMatchObject({ name: 'Owner edit', version: 2 });
+    // Truly simultaneous saves from the same version: exactly one wins, the other gets 409.
+    const results = await Promise.all([
+      A.c.patch(url, { description: 'First' }, { 'If-Match': '2' }),
+      admin.c.patch(url, { description: 'Second' }, { 'If-Match': '2' }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    row = await h.db.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } });
+    expect(row.version).toBe(3);
+    const winner = results.find((r) => r.status === 200)!.body.data.description;
+    expect(row.description).toBe(winner);
+    expect(
+      await h.db.auditLog.count({
+        where: { action: 'organization.brand_updated', entityId: brand.id },
+      }),
+    ).toBe(2);
+    // Re-reading and saving with the current version succeeds.
+    await admin.c.patch(url, { name: 'Admin edit' }, { 'If-Match': '3' }).expect(200);
   });
 
   it('updates fields, validates the logo file, archives and restores (audited)', async () => {
@@ -183,8 +224,18 @@ describe('organization brands (MS §34, REQ-34.03)', () => {
       data: { organizationId: A.orgId, name: 'Editable', slug: `edit-${uniq()}` },
     });
     const url = `${API}/organizations/${A.orgId}/brands/${brand.id}`;
+    // F13: every edit sends the version it read.
+    const v = async () => ({
+      'If-Match': String(
+        (await h.db.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } })).version,
+      ),
+    });
     const res = await A.c
-      .patch(url, { name: 'Edited', description: 'Tasty', websiteUrl: 'https://e.example' })
+      .patch(
+        url,
+        { name: 'Edited', description: 'Tasty', websiteUrl: 'https://e.example' },
+        await v(),
+      )
       .expect(200);
     expect(res.body.data).toMatchObject({ name: 'Edited', description: 'Tasty', version: 2 });
     const upd = await h.db.auditLog.findFirstOrThrow({
@@ -192,8 +243,8 @@ describe('organization brands (MS §34, REQ-34.03)', () => {
     });
     expect(upd.before).toMatchObject({ name: 'Editable' });
     expect(upd.after).toMatchObject({ name: 'Edited' });
-    expect((await A.c.patch(url, { websiteUrl: 'ftp://e.example' })).status).toBe(400);
-    expect((await A.c.patch(url, { slug: 'renamed' })).status).toBe(400);
+    expect((await A.c.patch(url, { websiteUrl: 'ftp://e.example' }, await v())).status).toBe(400);
+    expect((await A.c.patch(url, { slug: 'renamed' }, await v())).status).toBe(400);
 
     const mkFile = (over: Partial<Prisma.FileUncheckedCreateInput>) =>
       h.db.file.create({
@@ -211,15 +262,15 @@ describe('organization brands (MS §34, REQ-34.03)', () => {
         },
       });
     const otherOrgFile = await mkFile({ ownerUserId: B.userId, organizationId: B.orgId });
-    expect((await A.c.patch(url, { logoFileId: otherOrgFile.id })).status).toBe(400);
+    expect((await A.c.patch(url, { logoFileId: otherOrgFile.id }, await v())).status).toBe(400);
     const pending = await mkFile({ scanStatus: 'pending' });
-    expect((await A.c.patch(url, { logoFileId: pending.id })).status).toBe(422);
+    expect((await A.c.patch(url, { logoFileId: pending.id }, await v())).status).toBe(422);
     const clean = await mkFile({});
-    expect((await A.c.patch(url, { logoFileId: clean.id }).expect(200)).body.data.logoFileId).toBe(
-      clean.id,
-    );
+    expect(
+      (await A.c.patch(url, { logoFileId: clean.id }, await v()).expect(200)).body.data.logoFileId,
+    ).toBe(clean.id);
 
-    const archived = await A.c.patch(url, { archived: true }).expect(200);
+    const archived = await A.c.patch(url, { archived: true }, await v()).expect(200);
     expect(archived.body.data).toMatchObject({ archived: true });
     expect(archived.body.data.archivedAt).toBeTruthy();
     const visible = await A.c.get(`${API}/organizations/${A.orgId}/brands`).expect(200);
@@ -233,7 +284,7 @@ describe('organization brands (MS §34, REQ-34.03)', () => {
         where: { action: 'organization.brand_archived', entityId: brand.id },
       }),
     ).toBe(1);
-    await A.c.patch(url, { archived: false }).expect(200);
+    await A.c.patch(url, { archived: false }, await v()).expect(200);
     expect(
       (await h.db.organizationBrand.findUniqueOrThrow({ where: { id: brand.id } })).archivedAt,
     ).toBeNull();

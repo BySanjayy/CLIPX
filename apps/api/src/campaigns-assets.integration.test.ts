@@ -102,8 +102,9 @@ describe('campaign assets (D-025, BR-218)', () => {
   let privateAsset: string;
 
   beforeAll(async () => {
-    publicId = await campaign('Public Asset Campaign', 'PUBLIC');
-    privateId = await campaign('Private Asset Campaign', 'PRIVATE');
+    // Files are attached before approval (F5); the first test then makes both campaigns live.
+    publicId = await campaign('Public Asset Campaign', 'PUBLIC', 'DRAFT');
+    privateId = await campaign('Private Asset Campaign', 'PRIVATE', 'DRAFT');
     for (const id of [publicId, privateId]) {
       await h.db.campaignMember.create({
         data: {
@@ -152,6 +153,10 @@ describe('campaign assets (D-025, BR-218)', () => {
     expect(
       await h.db.auditLog.count({ where: { entityId: publicId, action: 'campaign.asset_added' } }),
     ).toBe(2);
+    await h.db.campaign.updateMany({
+      where: { id: { in: [publicId, privateId] } },
+      data: { status: 'ACTIVE' },
+    });
   });
 
   it('shows PUBLIC assets to everyone and MEMBERS_ONLY to the org and active members', async () => {
@@ -195,6 +200,10 @@ describe('campaign assets (D-025, BR-218)', () => {
   it('removes assets (soft delete) for org editors only', async () => {
     await analyst.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(403);
     await ownerB.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(404);
+    // Live campaigns keep their files (F5); editors remove them before approval.
+    const locked = await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(409);
+    expect(locked.body.error.code).toBe('ASSETS_LOCKED');
+    await h.db.campaign.update({ where: { id: publicId }, data: { status: 'DRAFT' } });
     await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(204);
     await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(404);
     const list = await owner.get(`${BASE}/${publicId}/assets`).expect(200);

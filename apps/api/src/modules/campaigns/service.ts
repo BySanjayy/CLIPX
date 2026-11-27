@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Request } from 'express';
 import {
   ENABLED_PLATFORMS,
@@ -17,7 +18,6 @@ import type {
 } from '@clipx/database';
 import { isFlagEnabled } from '@clipx/database';
 import { fundingGateFor, type FundingGate } from '@clipx/integrations';
-import { newOpaqueToken } from '@clipx/utilities';
 import type { AppContext } from '../../context';
 import { audit, outbox } from '../../lib/audit';
 import { AppError } from '../../lib/http';
@@ -60,26 +60,29 @@ export function campaignSlugBase(title: string): string {
   return SLUG_RE.test(s) ? s : 'campaign';
 }
 
+/** Unambiguous lowercase alphabet (no 0/o/1/l); 32 symbols, so `byte % 32` is unbiased. */
+const SLUG_SUFFIX_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
+
+function slugSuffix(): string {
+  return [...randomBytes(8)].map((b) => SLUG_SUFFIX_ALPHABET[b % 32]).join('');
+}
+
+/**
+ * F12: every campaign slug is `<title-base>-<8 random chars>` (40 bits), whether or not the
+ * base is in use, so a new slug never reveals that another organization already has (or had)
+ * a campaign with that title. Collisions of the random part are retried.
+ */
 export async function uniqueCampaignSlug(tx: Tx, title: string, exceptId?: string) {
   const base = campaignSlugBase(title);
-  for (let i = 0; i < 20; i++) {
-    const suffix =
-      i === 0
-        ? ''
-        : `-${
-            newOpaqueToken(4)
-              .toLowerCase()
-              .replace(/[^a-z0-9]/g, '')
-              .slice(0, 6) || String(i)
-          }`;
-    const candidate = `${base}${suffix}`;
+  for (let i = 0; i < 10; i++) {
+    const candidate = `${base}-${slugSuffix()}`;
     const taken = await tx.campaign.findUnique({
       where: { slug: candidate },
       select: { id: true },
     });
     if (!taken || taken.id === exceptId) return candidate;
   }
-  throw new AppError('CONFLICT', 'Could not generate a unique campaign URL. Try another title.');
+  throw new AppError('CONFLICT', 'Could not generate a unique campaign URL. Try again.');
 }
 
 // ───────────── helpers ─────────────
@@ -905,7 +908,55 @@ export const ASSET_ACCESS = ['PUBLIC', 'MEMBERS_ONLY'] as const;
 type AssetKind = (typeof ASSET_KINDS)[number];
 type AssetAccess = (typeof ASSET_ACCESS)[number];
 
-const ASSET_LOCKED: readonly CampaignStatus[] = ['COMPLETED', 'CANCELLED', 'ARCHIVED'];
+/**
+ * F5: what reviewers approved must not change silently.
+ * - DRAFT, REJECTED: assets change freely (the campaign has not been approved).
+ * - APPROVED, FUNDING_REQUIRED, SCHEDULED: any asset change is material; it is applied and
+ *   the approval is invalidated in the same transaction (C21: back to PENDING_REVIEW).
+ * - PENDING_REVIEW and every live or final state: refused with ASSETS_LOCKED.
+ */
+const ASSETS_EDITABLE: readonly CampaignStatus[] = ['DRAFT', 'REJECTED'];
+const ASSETS_RE_REVIEW: readonly CampaignStatus[] = ['APPROVED', 'FUNDING_REQUIRED', 'SCHEDULED'];
+
+async function lockForAssetChange(tx: Tx, c: Campaign): Promise<Campaign> {
+  // Serialise with lifecycle changes so the state checked here is the state changed.
+  await tx.$queryRaw`SELECT id FROM campaigns WHERE id = ${c.id}::uuid FOR UPDATE`;
+  const fresh = await reload(tx, c.id);
+  const status = fresh.status as CampaignStatus;
+  if (!ASSETS_EDITABLE.includes(status) && !ASSETS_RE_REVIEW.includes(status)) {
+    throw new AppError(
+      'ASSETS_LOCKED',
+      status === 'PENDING_REVIEW'
+        ? 'Campaign files cannot change while the campaign is in review.'
+        : 'Campaign files cannot change once the campaign has started or ended.',
+      { status },
+    );
+  }
+  return fresh;
+}
+
+async function invalidateApprovalIfNeeded(
+  tx: Tx,
+  actor: Actor,
+  fresh: Campaign,
+  change: 'asset_added' | 'asset_removed',
+) {
+  if (!ASSETS_RE_REVIEW.includes(fresh.status as CampaignStatus)) return null;
+  return applyTransition(tx, actor, fresh, {
+    to: 'PENDING_REVIEW',
+    from: ASSETS_RE_REVIEW,
+    expectedVersion: fresh.version,
+    action: 'campaign.approval_invalidated',
+    reason: `Campaign files changed after approval (${change}); the campaign needs review again.`,
+    data: {
+      submittedForReviewAt: new Date(),
+      reviewedById: null,
+      reviewedAt: null,
+      reviewNote: null,
+    },
+    after: async () => ({ change }),
+  });
+}
 
 export async function addAsset(
   tx: Tx,
@@ -913,47 +964,51 @@ export async function addAsset(
   c: Campaign,
   input: { fileId: string; kind: AssetKind; access: AssetAccess },
 ) {
-  if (ASSET_LOCKED.includes(c.status as CampaignStatus)) {
-    throw statusErr(c, 'Assets cannot be changed in the current campaign state.');
-  }
-  await requireUsableFile(tx, input.fileId, c.organizationId, actor.userId, 'fileId');
+  const fresh = await lockForAssetChange(tx, c);
+  await requireUsableFile(tx, input.fileId, fresh.organizationId, actor.userId, 'fileId');
   const dup = await tx.campaignAsset.findFirst({
-    where: { campaignId: c.id, fileId: input.fileId, deletedAt: null },
+    where: { campaignId: fresh.id, fileId: input.fileId, deletedAt: null },
     select: { id: true },
   });
   if (dup) throw new AppError('CONFLICT', 'This file is already attached to the campaign.');
   const asset = await tx.campaignAsset.create({
-    data: { campaignId: c.id, fileId: input.fileId, kind: input.kind, access: input.access },
+    data: { campaignId: fresh.id, fileId: input.fileId, kind: input.kind, access: input.access },
     include: { file: true },
   });
   await audit(tx, actor.req, {
     action: 'campaign.asset_added',
     entityType: 'campaign',
-    entityId: c.id,
-    organizationId: c.organizationId,
+    entityId: fresh.id,
+    organizationId: fresh.organizationId,
     actorUserId: actor.userId,
-    metadata: { assetId: asset.id, fileId: input.fileId, kind: input.kind, access: input.access },
+    metadata: {
+      assetId: asset.id,
+      fileId: input.fileId,
+      kind: input.kind,
+      access: input.access,
+      campaignStatus: fresh.status,
+    },
   });
+  await invalidateApprovalIfNeeded(tx, actor, fresh, 'asset_added');
   return asset;
 }
 
 export async function removeAsset(tx: Tx, actor: Actor, c: Campaign, assetId: string) {
-  if (ASSET_LOCKED.includes(c.status as CampaignStatus)) {
-    throw statusErr(c, 'Assets cannot be changed in the current campaign state.');
-  }
+  const fresh = await lockForAssetChange(tx, c);
   const r = await tx.campaignAsset.updateMany({
-    where: { id: assetId, campaignId: c.id, deletedAt: null },
+    where: { id: assetId, campaignId: fresh.id, deletedAt: null },
     data: { deletedAt: new Date() },
   });
   if (r.count !== 1) throw new AppError('NOT_FOUND');
   await audit(tx, actor.req, {
     action: 'campaign.asset_removed',
     entityType: 'campaign',
-    entityId: c.id,
-    organizationId: c.organizationId,
+    entityId: fresh.id,
+    organizationId: fresh.organizationId,
     actorUserId: actor.userId,
-    metadata: { assetId },
+    metadata: { assetId, campaignStatus: fresh.status },
   });
+  await invalidateApprovalIfNeeded(tx, actor, fresh, 'asset_removed');
 }
 
 // ───────────── sandbox funding (D-022) ─────────────

@@ -10,7 +10,19 @@ import { LoadError, TAP, campaignCan, errText, isCode, uploadFile } from './shar
 import type { AssetDto, CampaignDetail, FileDto } from './types';
 
 const KINDS = ['SOURCE_MATERIAL', 'BRAND_KIT', 'EXAMPLE_VIDEO', 'THUMBNAIL', 'COVER'] as const;
-const LOCKED = new Set(['COMPLETED', 'CANCELLED', 'ARCHIVED']);
+/** F5: files are frozen in review and once live; after approval a change means re-review. */
+const LOCKED = new Set([
+  'PENDING_REVIEW',
+  'ACTIVE',
+  'PAUSED',
+  'SUBMISSIONS_CLOSED',
+  'SETTLING',
+  'COMPLETED',
+  'CANCELLED',
+  'ARCHIVED',
+  'SUSPENDED',
+]);
+const RE_REVIEW = new Set(['APPROVED', 'FUNDING_REQUIRED', 'SCHEDULED']);
 const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf,video/mp4';
 
 const SCAN: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> =
@@ -41,6 +53,15 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
   const [removeBusy, setRemoveBusy] = useState(false);
 
   const canEdit = campaignCan(campaign, 'campaign:update') && !LOCKED.has(campaign.status);
+  // A change after approval moves the campaign back to review: refresh its status too.
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ['campaign-assets', campaign.id] });
+    if (RE_REVIEW.has(campaign.status)) {
+      await qc.invalidateQueries({ queryKey: ['campaign', campaign.id] });
+      await qc.invalidateQueries({ queryKey: ['campaign-activity', campaign.id] });
+      await qc.invalidateQueries({ queryKey: ['org-campaigns'] });
+    }
+  };
   const q = useQuery({
     queryKey: ['campaign-assets', campaign.id],
     queryFn: () => api<AssetDto[]>(`/campaigns/${campaign.id}/assets`),
@@ -69,8 +90,13 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
       headers: { 'Idempotency-Key': idempotencyKey() },
     });
     setWaiting(null);
-    setMessage({ tone: 'success', text: `${f.name} was added.` });
-    await qc.invalidateQueries({ queryKey: ['campaign-assets', campaign.id] });
+    setMessage({
+      tone: RE_REVIEW.has(campaign.status) ? 'info' : 'success',
+      text: RE_REVIEW.has(campaign.status)
+        ? `${f.name} was added. The campaign went back to review because its files changed.`
+        : `${f.name} was added.`,
+    });
+    await refresh();
   };
 
   const upload = async (e: React.FormEvent) => {
@@ -120,9 +146,14 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
     setRemoveBusy(true);
     try {
       await api(`/campaigns/${campaign.id}/assets/${removing.id}`, { method: 'DELETE' });
-      setMessage({ tone: 'success', text: `${removing.file.name} was removed.` });
+      setMessage({
+        tone: RE_REVIEW.has(campaign.status) ? 'info' : 'success',
+        text: RE_REVIEW.has(campaign.status)
+          ? `${removing.file.name} was removed. The campaign went back to review because its files changed.`
+          : `${removing.file.name} was removed.`,
+      });
       setRemoving(null);
-      await qc.invalidateQueries({ queryKey: ['campaign-assets', campaign.id] });
+      await refresh();
     } catch (err) {
       setRemoving(null);
       setMessage({ tone: 'danger', text: errText(err, 'The file could not be removed.') });
@@ -138,6 +169,12 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
         <Card>
           <form onSubmit={upload} className="flex flex-col gap-4" noValidate>
             <h3 className="text-base font-semibold text-fg">Add a file</h3>
+            {RE_REVIEW.has(campaign.status) && (
+              <Alert tone="warning">
+                This campaign is approved. Adding or removing a file sends it back to review, and it
+                cannot be published until it is approved again.
+              </Alert>
+            )}
             <p className="text-xs text-fg-muted">
               PNG, JPEG, WebP, PDF or MP4, up to 10 MB. Every file is checked for malware before
               anyone can download it.
@@ -203,9 +240,11 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
         </Card>
       ) : (
         <p className="text-sm text-fg-secondary">
-          {LOCKED.has(campaign.status)
-            ? 'Files cannot be changed once a campaign is completed, cancelled or archived.'
-            : 'Your role can view files but not add or remove them.'}
+          {campaign.status === 'PENDING_REVIEW'
+            ? 'Files cannot change while the campaign is in review.'
+            : LOCKED.has(campaign.status)
+              ? 'Files cannot change once a campaign has started or ended.'
+              : 'Your role can view files but not add or remove them.'}
         </p>
       )}
       {message && <Alert tone={message.tone}>{message.text}</Alert>}

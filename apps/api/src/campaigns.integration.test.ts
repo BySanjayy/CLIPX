@@ -180,7 +180,9 @@ describe('create (POST /campaigns)', () => {
     const first = await owner
       .post(BASE, body, { 'Idempotency-Key': 'create-replay-1' })
       .expect(201);
-    expect(first.body.data).toMatchObject({ status: 'DRAFT', version: 1, slug: 'replay-campaign' });
+    expect(first.body.data).toMatchObject({ status: 'DRAFT', version: 1 });
+    // F12: always `<base>-<8 random chars>`, whether or not the base is taken.
+    expect(first.body.data.slug).toMatch(/^replay-campaign-[a-z2-9]{8}$/);
     const replay = await owner
       .post(BASE, body, { 'Idempotency-Key': 'create-replay-1' })
       .expect(201);
@@ -193,8 +195,8 @@ describe('create (POST /campaigns)', () => {
     expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     // Same title again: a different, still unique slug.
     const again = await create(owner, 'Replay Campaign');
-    expect(again.slug).not.toBe('replay-campaign');
-    expect(again.slug).toMatch(/^replay-campaign-[a-z0-9]+$/);
+    expect(again.slug).not.toBe(first.body.data.slug);
+    expect(again.slug).toMatch(/^replay-campaign-[a-z2-9]{8}$/);
   });
 
   it('needs campaign:create in the organization (404 outside, 403 inside without it)', async () => {
