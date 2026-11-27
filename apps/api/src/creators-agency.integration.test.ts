@@ -430,6 +430,39 @@ describe('client invitation, acceptance and delegated access', () => {
   });
 });
 
+describe('client invitation idempotency (criterion 19)', () => {
+  it('replays the stored result for the same key + payload; a different payload is 409', async () => {
+    const agencyOrg = await org('Replay Agency', 'agency');
+    const first = await org('Replay Client One', 'brand');
+    const second = await org('Replay Client Two', 'brand');
+    const url = `${API}/agencies/${agencyOrg.orgId}/client-invitations`;
+    const k = key();
+    const created = await agencyOrg.c
+      .post(url, { clientOrganizationSlug: first.slug }, k)
+      .expect(201);
+    const replay = await agencyOrg.c
+      .post(url, { clientOrganizationSlug: first.slug }, k)
+      .expect(201);
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(replay.body.data).toEqual(created.body.data);
+
+    const conflict = await agencyOrg.c
+      .post(url, { clientOrganizationSlug: second.slug }, k)
+      .expect(409);
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(await h.db.agencyClient.count({ where: { agencyOrgId: agencyOrg.orgId } })).toBe(1);
+    expect(await h.db.agencyClient.count({ where: { clientOrgId: second.orgId } })).toBe(0);
+    const audits = await h.db.auditLog.findMany({
+      where: { action: 'agency_client.invited', entityId: created.body.data.id },
+    });
+    expect(audits).toHaveLength(2); // one row per side, written once
+    for (const a of audits) {
+      expect(a.requestId).toBeTruthy();
+      expect(a.requestId).toBe(created.headers['x-request-id']);
+    }
+  });
+});
+
 describe('client-side relationship list (GET /organizations/:id/agency-relationships)', () => {
   it('lists the client org relationships for its members only', async () => {
     const agencyOrg = await org('List Agency', 'agency');

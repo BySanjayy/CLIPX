@@ -90,6 +90,62 @@ describe('discovery visibility (MS §16, §17, D-031)', () => {
     const res = await discover(anon, 'saved=true').expect(401);
     expect(res.body.error.code).toBe('AUTH_REQUIRED');
   });
+
+  it('never resolves pre-activation or rejected campaigns by id, slug, rules or assets (criterion 9)', async () => {
+    const c = await makeCampaign(h, owner);
+    const stranger = await creator(h);
+    const rival = await brand(h, 'Rival Brand');
+    const urls = [
+      `/api/v1/campaigns/${c.id}`,
+      `/api/v1/campaigns/by-slug/${c.slug}`,
+      `/api/v1/campaigns/${c.id}/rules`,
+      `/api/v1/campaigns/${c.id}/assets`,
+    ];
+    const viewers: [string, TestClient][] = [
+      ['anonymous', anon],
+      ['unrelated creator', stranger.client],
+      ['other organization', rival.client],
+    ];
+    // Control: while ACTIVE and PUBLIC, every viewer resolves every URL.
+    for (const [who, v] of viewers) {
+      for (const url of urls) expect((await v.get(url)).status, `${who} ACTIVE ${url}`).toBe(200);
+    }
+    for (const status of ['PENDING_REVIEW', 'APPROVED', 'FUNDING_REQUIRED', 'REJECTED'] as const) {
+      await h.db.campaign.update({ where: { id: c.id }, data: { status } });
+      for (const [who, v] of viewers) {
+        for (const url of urls) {
+          const res = await v.get(url);
+          expect(res.status, `${who} ${status} ${url}`).toBe(404);
+          expect(res.body.error.code).toBe('NOT_FOUND');
+        }
+      }
+      // The owning organization still sees it (any state).
+      await owner.client.get(`/api/v1/campaigns/${c.id}`).expect(200);
+    }
+  });
+
+  it('404s a PRIVATE campaign by slug, id and assets for a creator without an invitation (criterion 8)', async () => {
+    const priv = await makeCampaign(h, owner, { visibility: 'PRIVATE' });
+    const outsider = await creator(h);
+    const handle = `pinv_${Date.now().toString(36)}`;
+    const invited = await creator(h, { handle });
+    await owner.client
+      .post(`/api/v1/campaigns/${priv.id}/invitations`, { type: 'ASSIGNED', creatorHandle: handle })
+      .expect(201);
+    for (const url of [
+      `/api/v1/campaigns/by-slug/${priv.slug}`,
+      `/api/v1/campaigns/${priv.id}`,
+      `/api/v1/campaigns/${priv.id}/assets`,
+    ]) {
+      const res = await outsider.client.get(url);
+      expect(res.status, url).toBe(404);
+      expect(res.body.error.code).toBe('NOT_FOUND');
+      expect((await anon.get(url)).status, url).toBe(404);
+    }
+    // Control: the creator with a pending assigned invitation resolves the same slug.
+    const seen = await invited.client.get(`/api/v1/campaigns/by-slug/${priv.slug}`).expect(200);
+    expect(seen.body.data.id).toBe(priv.id);
+  });
 });
 
 describe('discovery filters', () => {

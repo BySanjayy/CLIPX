@@ -574,6 +574,25 @@ describe('support tickets', () => {
       .expect(404);
   });
 
+  it('serves attachment downloads as private, non-cacheable attachments (criteria 27, 32)', async () => {
+    const email = `sup-dl-${uniq()}@example.com`;
+    const c = await h.registerVerifiedUser(email);
+    const file = await makeFile(await h.userId(email), 'clean');
+    const t = await openTicket(c, { category: 'COPYRIGHT', attachmentFileId: file.id });
+    const row = await h.db.supportMessage.findFirstOrThrow({
+      where: { ticketId: t.id, attachmentFileId: file.id },
+    });
+    for (const [who, url] of [
+      [c, `/api/v1/support/tickets/${t.id}/messages/${row.id}/attachment`],
+      [staff, `/api/v1/admin/support/tickets/${t.id}/messages/${row.id}/attachment`],
+    ] as const) {
+      const dl = await who.get(url).expect(200);
+      expect(dl.headers['cache-control'], url).toBe('private, no-store');
+      expect(dl.headers['content-disposition'], url).toMatch(/^attachment; filename=/);
+      expect(dl.headers['x-content-type-options'], url).toBe('nosniff');
+    }
+  });
+
   it("hides other users' tickets (404) and never lists them", async () => {
     const t = await openTicket(a, { subject: 'Private matter' });
     await b.get(`/api/v1/support/tickets/${t.id}`).expect(404);

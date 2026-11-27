@@ -328,6 +328,82 @@ describe('A2-A4: decide and withdraw', () => {
       .expect(200);
     expect(listed.body.data.map((a: { id: string }) => a.id)).toEqual([id]);
   });
+
+  it('refuses accept, decline and withdraw from every terminal state (STATE_MACHINES §2)', async () => {
+    const c = await appCampaign();
+    const fan = await applicant();
+    for (const status of ['ACCEPTED', 'DECLINED', 'WITHDRAWN', 'EXPIRED'] as const) {
+      const id = (await apply(fan.client, c.id).expect(201)).body.data.id as string;
+      // Terminal state set directly in PostgreSQL; the version stays current.
+      await h.db.campaignApplication.update({ where: { id }, data: { status } });
+      const attempts: [string, TestClient, object][] = [
+        ['accept', owner.client, { expectedVersion: 1 }],
+        ['decline', owner.client, { expectedVersion: 1 }],
+        ['withdraw', fan.client, { expectedVersion: 1 }],
+        ['withdraw', fan.client, {}],
+      ];
+      for (const [action, who, payload] of attempts) {
+        const res = await who.post(`/api/v1/applications/${id}/${action}`, payload);
+        expect(res.status, `${action} from ${status}`).toBe(409);
+        expect(res.body.error).toMatchObject({ code: 'CONFLICT', details: { status } });
+      }
+      const row = await h.db.campaignApplication.findUniqueOrThrow({ where: { id } });
+      expect(row).toMatchObject({ status, version: 1, decidedAt: null });
+      expect(
+        await h.db.auditLog.count({
+          where: { entityType: 'campaign_application', entityId: id },
+        }),
+      ).toBe(1); // only campaign.application_created
+    }
+    expect(await h.db.campaignMember.count({ where: { campaignId: c.id } })).toBe(0);
+  });
+
+  it('audits decline and withdraw with actor, from/to, reason and the request id', async () => {
+    const c = await appCampaign();
+    const fan = await applicant();
+    const declinedId = (await apply(fan.client, c.id).expect(201)).body.data.id as string;
+    const declined = await owner.client
+      .post(`/api/v1/applications/${declinedId}/decline`, {
+        expectedVersion: 1,
+        reason: 'Not a fit this time',
+      })
+      .expect(200);
+    const a1 = await h.db.auditLog.findFirstOrThrow({
+      where: { action: 'campaign.application_declined', entityId: declinedId },
+    });
+    expect(a1).toMatchObject({
+      actorUserId: owner.userId,
+      actorType: 'user',
+      organizationId: owner.orgId,
+      before: { status: 'PENDING' },
+      after: { status: 'DECLINED' },
+      metadata: { reason: 'Not a fit this time' },
+    });
+    expect(a1.requestId).toBeTruthy();
+    expect(a1.requestId).toBe(declined.headers['x-request-id']);
+
+    const withdrawnId = (await apply(fan.client, c.id).expect(201)).body.data.id as string;
+    const created = await h.db.auditLog.findFirstOrThrow({
+      where: { action: 'campaign.application_created', entityId: withdrawnId },
+    });
+    expect(created.requestId).toBeTruthy();
+    const withdrawn = await fan.client
+      .post(`/api/v1/applications/${withdrawnId}/withdraw`, {})
+      .expect(200);
+    const a2 = await h.db.auditLog.findFirstOrThrow({
+      where: { action: 'campaign.application_withdrawn', entityId: withdrawnId },
+    });
+    expect(a2).toMatchObject({
+      actorUserId: fan.userId,
+      actorType: 'user',
+      organizationId: owner.orgId,
+      before: { status: 'PENDING' },
+      after: { status: 'WITHDRAWN' },
+    });
+    expect(a2.requestId).toBeTruthy();
+    expect(a2.requestId).toBe(withdrawn.headers['x-request-id']);
+    expect(a2.requestId).not.toBe(a1.requestId);
+  });
 });
 
 describe('reviewing applications: roles and tenant isolation', () => {

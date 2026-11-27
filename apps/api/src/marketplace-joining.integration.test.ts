@@ -596,6 +596,41 @@ describe('private campaign invitations (MS §17)', () => {
       }),
     ).toBe(1);
   });
+
+  it('audits creation and revocation with actor, from/to and the request id (criterion 20)', async () => {
+    const priv = await makeCampaign(h, owner, { visibility: 'PRIVATE' });
+    const created = await owner.client
+      .post(`/api/v1/campaigns/${priv.id}/invitations`, { type: 'LINK', maxUses: 3 })
+      .expect(201);
+    const id = created.body.data.id as string;
+    const a1 = await h.db.auditLog.findFirstOrThrow({
+      where: { entityId: id, action: 'campaign.invitation_created' },
+    });
+    expect(a1.requestId).toBeTruthy();
+    expect(a1.requestId).toBe(created.headers['x-request-id']);
+
+    const revoked = await owner.client
+      .del(`/api/v1/campaigns/${priv.id}/invitations/${id}`)
+      .expect(200);
+    const a2 = await h.db.auditLog.findFirstOrThrow({
+      where: { entityId: id, action: 'campaign.invitation_revoked' },
+    });
+    expect(a2).toMatchObject({
+      entityType: 'campaign_invitation',
+      actorUserId: owner.userId,
+      actorType: 'user',
+      organizationId: owner.orgId,
+      before: { status: 'PENDING' },
+      after: { status: 'REVOKED' },
+    });
+    expect(a2.requestId).toBeTruthy();
+    expect(a2.requestId).toBe(revoked.headers['x-request-id']);
+    // A refused second revoke writes nothing.
+    await owner.client.del(`/api/v1/campaigns/${priv.id}/invitations/${id}`).expect(409);
+    expect(
+      await h.db.auditLog.count({ where: { entityId: id, action: 'campaign.invitation_revoked' } }),
+    ).toBe(1);
+  });
 });
 
 describe('simulated platform connection routes (D-023)', () => {

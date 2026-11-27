@@ -297,3 +297,37 @@ test.describe
     }
   });
 });
+
+test('campaign detail layout: sticky desktop summary and fixed mobile bottom action (REQ-10.12)', async ({
+  page,
+}) => {
+  const owner = await brandOwner('Layout Co');
+  const c = await seedActiveCampaign(owner, `Layout ${tag()}`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/campaigns/${c.slug}`);
+  const aside = page.getByRole('complementary', { name: 'Campaign summary and actions' });
+  await expect(aside).toBeVisible();
+  // Sticky within its grid (top offset under the header). How far it stays in view depends on
+  // the length of the main column, so the CSS contract is what is asserted here.
+  expect(await aside.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+  expect(await aside.evaluate((el) => getComputedStyle(el).top)).toBe('96px');
+
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`/campaigns/${c.slug}`);
+  await page.waitForLoadState('networkidle');
+  // A fixed bar flush with the bottom of the viewport carries the primary action.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const bar = [...document.querySelectorAll<HTMLElement>('body *')].find(
+          (el) =>
+            getComputedStyle(el).position === 'fixed' &&
+            el.getBoundingClientRect().height > 0 &&
+            Math.abs(el.getBoundingClientRect().bottom - window.innerHeight) <= 1 &&
+            !!el.querySelector('a, button'),
+        );
+        return bar ? bar.innerText : '';
+      }),
+    )
+    .toMatch(/Log in to join/);
+});

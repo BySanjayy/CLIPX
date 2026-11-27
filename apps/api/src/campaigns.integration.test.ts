@@ -8,6 +8,8 @@ import { pino } from 'pino';
 import { loadServerEnv } from '@clipx/config';
 import { CAMPAIGN_STATUSES, SIMULATED_FUNDING_LABEL, type CampaignStatus } from '@clipx/contracts';
 import { createApp } from './app';
+import { MIN_BUDGET_SETTING } from './modules/campaigns/builder';
+import { connect } from './modules/marketplace/testing';
 import { PASSWORD, setupApi, type ApiHarness, type TestClient } from './test-helpers';
 
 const BASE = '/api/v1/campaigns';
@@ -516,6 +518,65 @@ describe('submit for review (C1, BR-207)', () => {
       }),
     ).toBe(1);
   });
+
+  it('enforces the minimum reward budget from platform_settings when configured (BR-205, criterion 16)', async () => {
+    const budgetStep = async (id: string) =>
+      (await owner.get(`${BASE}/${id}/builder-status`).expect(200)).body.data.steps.find(
+        (s: { step: string }) => s.step === 'budget',
+      );
+    const d = await ready(); // requested budget 500000 paise
+    expect((await budgetStep(d.id)).complete).toBe(true);
+    const last = await h.db.platformSetting.aggregate({
+      where: { key: MIN_BUDGET_SETTING },
+      _max: { version: true },
+    });
+    const version = (last._max.version ?? 0) + 1;
+    await h.db.platformSetting.create({
+      data: {
+        key: MIN_BUDGET_SETTING,
+        version,
+        value: { amountMinor: '600000' },
+        isTestOnly: true,
+        effectiveFrom: new Date(Date.now() - 1000),
+        note: 'integration test minimum',
+      },
+    });
+    try {
+      const below = await budgetStep(d.id);
+      expect(below.complete).toBe(false);
+      expect(below.errors).toEqual([
+        {
+          field: 'requestedRewardBudgetMinor',
+          message: expect.stringContaining('test-only minimum'),
+        },
+      ]);
+      const refused = await submit(owner, d.id, d.version);
+      expect(refused.status).toBe(422);
+      expect(refused.body.error.code).toBe('CAMPAIGN_INCOMPLETE');
+      // The review step stays incomplete while any other step is (builder step 8).
+      expect(refused.body.error.details.incompleteSteps).toEqual(['budget', 'review']);
+      expect((await h.db.campaign.findUniqueOrThrow({ where: { id: d.id } })).status).toBe('DRAFT');
+      // Exactly the minimum passes.
+      const raised = await patch(owner, d.id, d.version, { requestedRewardBudgetMinor: '600000' });
+      expect(raised.status, JSON.stringify(raised.body)).toBe(200);
+      expect((await budgetStep(d.id)).complete).toBe(true);
+      await submit(owner, d.id, raised.body.data.version).expect(200);
+    } finally {
+      // platform_settings is append-only (a trigger blocks DELETE), so the test row cannot be
+      // removed; a newer version without an amount means "not configured" again.
+      await h.db.platformSetting.create({
+        data: {
+          key: MIN_BUDGET_SETTING,
+          version: version + 1,
+          value: { amountMinor: null },
+          effectiveFrom: new Date(Date.now() - 1000),
+          note: 'integration test: minimum removed',
+        },
+      });
+    }
+    const after = await ready();
+    expect((await budgetStep(after.id)).complete).toBe(true);
+  });
 });
 
 describe('admin review (C2-C4, C17, C18; D-026)', () => {
@@ -914,6 +975,178 @@ describe('lifecycle actions', () => {
     expect(conflict.status).toBe(409);
     expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     await analyst.post(url, {}, { 'Idempotency-Key': key() }).expect(403);
+  });
+});
+
+describe('rule versions (criterion 14)', () => {
+  it('a member keeps the rule version they joined under after a later publish creates v2', async () => {
+    const p = await published();
+    await activate(p.id);
+    const v1 = (await h.db.campaign.findUniqueOrThrow({ where: { id: p.id } }))
+      .activeRuleVersionId!;
+    expect(v1).toBeTruthy();
+    // Join through the API on an instance with the simulated connection gate on (D-023).
+    const email = 'rule-member@example.com';
+    await h.registerVerifiedUser(email);
+    const memberId = await h.userId(email);
+    await connect(h, memberId, 'YOUTUBE');
+    await h.setFlag('sandbox.platform_connections', true);
+    try {
+      const joiner = await loginOn(
+        appWith({ SANDBOX_PLATFORM_CONNECTIONS_ENABLED: 'true' }),
+        email,
+      );
+      const joined = await joiner.post(`${BASE}/${p.id}/join`, {});
+      expect(joined.status, JSON.stringify(joined.body)).toBe(201);
+      expect(joined.body.data.acceptedRuleVersionId).toBe(v1);
+    } finally {
+      await h.setFlag('sandbox.platform_connections', false);
+    }
+
+    // No API path leads from ACTIVE back to a publishable state, so the state is reset in
+    // PostgreSQL (as in the transition table test); version 2 is created by the API publish.
+    const reset = await h.db.campaign.update({
+      where: { id: p.id },
+      data: { status: 'FUNDING_REQUIRED', version: { increment: 1 } },
+    });
+    const again = await owner.post(`${BASE}/${p.id}/publish`, { expectedVersion: reset.version });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.data.activeRuleVersion.versionNumber).toBe(2);
+
+    const versions = await h.db.campaignRuleVersion.findMany({
+      where: { campaignId: p.id },
+      orderBy: { versionNumber: 'asc' },
+    });
+    expect(versions.map((v) => v.versionNumber)).toEqual([1, 2]);
+    expect(versions[0]!.id).toBe(v1);
+    const row = await h.db.campaign.findUniqueOrThrow({ where: { id: p.id } });
+    expect(row.activeRuleVersionId).toBe(versions[1]!.id);
+    const m = await h.db.campaignMember.findUniqueOrThrow({
+      where: { campaignId_creatorId: { campaignId: p.id, creatorId: memberId } },
+    });
+    expect(m.acceptedRuleVersionId).toBe(v1);
+    const creators = await owner.get(`${BASE}/${p.id}/creators`).expect(200);
+    expect(creators.body.data).toEqual([
+      expect.objectContaining({ creatorId: memberId, acceptedRuleVersionNumber: 1 }),
+    ]);
+    const rules = await owner.get(`${BASE}/${p.id}/rules`).expect(200);
+    expect(rules.body.data.versionNumber).toBe(2);
+  });
+});
+
+describe('idempotent cancel (criterion 19)', () => {
+  it('replays the stored result for the same key + payload; a different payload is 409', async () => {
+    const d = await create(owner, 'Cancel Replay');
+    const url = `${BASE}/${d.id}/cancel`;
+    const body = { expectedVersion: d.version, reason: 'Plans changed' };
+    const k = { 'Idempotency-Key': 'cancel-replay-0001' };
+    const first = await owner.post(url, body, k).expect(200);
+    expect(first.body.data).toMatchObject({ status: 'CANCELLED', version: d.version + 1 });
+    const replay = await owner.post(url, body, k).expect(200);
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(replay.body.data).toEqual(first.body.data);
+    const changed = await owner.post(url, { ...body, reason: 'Another reason' }, k).expect(409);
+    expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    // The same key on another campaign's cancel is a different payload as well.
+    const other = await create(owner, 'Cancel Replay Other');
+    const cross = await owner
+      .post(`${BASE}/${other.id}/cancel`, { expectedVersion: other.version, reason: 'x' }, k)
+      .expect(409);
+    expect(cross.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await h.db.campaign.findUniqueOrThrow({ where: { id: other.id } })).status).toBe(
+      'DRAFT',
+    );
+    expect(
+      await h.db.auditLog.count({ where: { entityId: d.id, action: 'campaign.cancelled' } }),
+    ).toBe(1);
+    expect(
+      await h.db.outboxEvent.count({ where: { aggregateId: d.id, topic: 'campaign.cancelled' } }),
+    ).toBe(1);
+  });
+});
+
+describe('audit trail (criterion 20)', () => {
+  async function expectAudit(
+    entityId: string,
+    action: string,
+    res: { headers: Record<string, string> },
+    expected: object,
+  ) {
+    const rows = await h.db.auditLog.findMany({ where: { entityId, action } });
+    expect(rows, action).toHaveLength(1);
+    expect(rows[0], action).toMatchObject(expected);
+    expect(rows[0]!.requestId, action).toBeTruthy();
+    expect(rows[0]!.requestId, action).toBe(res.headers['x-request-id']);
+  }
+
+  it('records actor, from/to, reason and the request id for create, resume, suspend and cancel', async () => {
+    const ownerId = await h.userId('owner@example.com');
+    const reviewerId = await h.userId('reviewer@example.com');
+    const created = await owner
+      .post(BASE, { organizationId: orgA, title: 'Audited Draft' }, { 'Idempotency-Key': key() })
+      .expect(201);
+    await expectAudit(created.body.data.id, 'campaign.created', created, {
+      actorUserId: ownerId,
+      actorType: 'user',
+      organizationId: orgA,
+    });
+
+    const p = await published();
+    const v = await activate(p.id);
+    const paused = await owner.post(`${BASE}/${p.id}/pause`, { expectedVersion: v }).expect(200);
+    await expectAudit(p.id, 'campaign.paused', paused, {
+      metadata: { from: 'ACTIVE', to: 'PAUSED' },
+    });
+    const resumed = await owner
+      .post(`${BASE}/${p.id}/resume`, {
+        expectedVersion: paused.body.data.version,
+        reason: 'Back on',
+      })
+      .expect(200);
+    await expectAudit(p.id, 'campaign.resumed', resumed, {
+      actorUserId: ownerId,
+      actorType: 'user',
+      organizationId: orgA,
+      before: { status: 'PAUSED', version: paused.body.data.version },
+      after: { status: 'ACTIVE', version: resumed.body.data.version },
+      metadata: { from: 'PAUSED', to: 'ACTIVE', reason: 'Back on' },
+    });
+
+    const suspended = await reviewer
+      .post(`${ADMIN}/${p.id}/suspend`, {
+        expectedVersion: resumed.body.data.version,
+        reason: 'Spot check',
+      })
+      .expect(200);
+    await expectAudit(p.id, 'campaign.suspended', suspended, {
+      actorUserId: reviewerId,
+      actorType: 'admin',
+      organizationId: orgA,
+      before: { status: 'ACTIVE' },
+      after: { status: 'SUSPENDED' },
+      metadata: { from: 'ACTIVE', to: 'SUSPENDED', reason: 'Spot check' },
+    });
+    const reinstated = await reviewer
+      .post(`${ADMIN}/${p.id}/reinstate`, {
+        expectedVersion: suspended.body.data.version,
+        reason: 'Fine',
+      })
+      .expect(200);
+    await expectAudit(p.id, 'campaign.reinstated', reinstated, { actorUserId: reviewerId });
+
+    const cancelled = await owner
+      .post(`${BASE}/${p.id}/cancel`, {
+        expectedVersion: reinstated.body.data.version,
+        reason: 'Budget moved',
+      })
+      .expect(200);
+    await expectAudit(p.id, 'campaign.cancelled', cancelled, {
+      actorUserId: ownerId,
+      actorType: 'user',
+      before: { status: 'ACTIVE' },
+      after: { status: 'CANCELLED' },
+      metadata: { from: 'ACTIVE', to: 'CANCELLED', reason: 'Budget moved' },
+    });
   });
 });
 
