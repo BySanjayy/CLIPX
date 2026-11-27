@@ -6,11 +6,11 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-27 (Session 1, setup complete) |
-| Last approved phase | **None.** The setup tasks were approved; Phase 1 was **not**. |
-| Current phase | **Setup (pre-Phase 1): COMPLETE** |
-| Phase status | Git initialized, setup committed. **Waiting for separate `APPROVE PHASE 1`.** |
-| Next phase approved? | **No.** No product code, no package installs until the user approves Phase 1. |
+| Last updated | 2026-11-27 (Session 2, Phase 1 in progress) |
+| Last approved phase | Phase 1 approved 2026-11-27 (`APPROVE PHASE 1`). Phase 2 NOT approved. |
+| Current phase | **Phase 1: IN_PROGRESS** on `feat/clipx-foundation` |
+| Phase status | Shared packages and database foundation committed. API, worker, web, CI pending. |
+| Next phase approved? | **No.** Phase 2 must not start without explicit approval. |
 | Git | Branch `main`. Latest checkpoint: see `git log -1` (the setup commits are listed in the Session 1 log below). No remote. |
 | Uncommitted changes | None after the setup commits |
 
@@ -19,7 +19,7 @@
 | Phase | Scope | Status | Approved? |
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
-| 1 | Foundation, architecture, design system, core infrastructure | NOT_STARTED | No |
+| 1 | Foundation, architecture, design system, core infrastructure | IN_PROGRESS | Yes (2026-11-27) |
 | 2 | Core marketplace and user workflows | NOT_STARTED | No |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
@@ -65,6 +65,15 @@ User approved: git init, D-003 to D-011 with the audit conditions, the count cor
 6. Reviewed staged files for secrets before committing (results recorded in SESSION_HANDOFF.md §4).
 7. Re-checked the source file SHA-256 hashes: unchanged.
 
+### Session 2 — 2026-11-27 (Phase 1)
+User approved Phase 1. Answers: clear npm cache + Temp (D-018); portable Postgres without Docker (D-015); CLIPX placeholder wordmark (D-017).
+1. Env check: node 22.18.0, npm 11.5.2, corepack 0.33.0, git 2.38.1, python 3.13. MISSING: pnpm (now via corepack 10.34.9), Docker, Postgres, Redis, WSL, make. CPU virtualization disabled, shell not admin. Disk 7.5 GB free -> 12 GB after cleanup.
+2. Branch `feat/clipx-foundation` created from `main` (d5ef529).
+3. Planning docs delegated to helper agents (docs/*.md listed in FEATURE_MATRIX REQ-03.03..17).
+4. Commit `993c7fd`: monorepo root + shared packages (utilities, config, contracts, auth, engine scaffolds). 44 unit tests pass; typecheck + lint clean.
+5. Commit `4dcfacb`: database package (Prisma 7.10.1 schema, reviewed migration `20261127112513_foundation`, seed, embedded-postgres test helper, docker-compose.yml, .env.example). 8 integration tests pass on real PostgreSQL 17.
+6. Local `.env` created from template with a random JWT secret (git-ignored, verified with `git check-ignore`).
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
@@ -79,4 +88,4 @@ User approved: git init, D-003 to D-011 with the audit conditions, the count cor
 None. There is no code yet.
 
 ## Exact next action
-Wait for the user's explicit `APPROVE PHASE 1`. Once it arrives, create the branch `feat/clipx-foundation` from `main` and follow the Phase 1 order in SESSION_HANDOFF.md §8.
+Continue Phase 1 on `feat/clipx-foundation`: API (auth, me, orgs, idempotency, audit), worker (outbox relay), web (design system, marketing site, shells), CI, then the Phase 1 report. Start local DB with `pnpm db:start`.
