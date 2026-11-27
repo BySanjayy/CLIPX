@@ -55,6 +55,9 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     user: 'clipx',
     password: 'clipx-test-only',
     persistent: false,
+    // UTF-8 regardless of the OS locale (Windows would otherwise give WIN1252, which rejects
+    // Hindi and other non-Latin-1 text with a 500).
+    initdbFlags: ['--encoding=UTF8', '--no-locale'],
     onLog: () => {},
   });
   await pg.initialise();

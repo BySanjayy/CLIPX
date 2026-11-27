@@ -1027,6 +1027,8 @@ export async function recordSandboxFunding(ctx: AppContext, tx: Tx, actor: Actor
       fields: { requestedRewardBudgetMinor: 'Required' },
     });
   }
+  const gate = await fundingGateOn(ctx, tx);
+  const before = await gate.getStatus(c.id, c.requestedRewardBudgetMinor);
   const record = await tx.sandboxFundingRecord.create({
     data: {
       campaignId: c.id,
@@ -1037,14 +1039,19 @@ export async function recordSandboxFunding(ctx: AppContext, tx: Tx, actor: Actor
       createdById: actor.userId,
     },
   });
+  const afterStatus = (await gate.getStatus(c.id, c.requestedRewardBudgetMinor)).status;
   await audit(tx, actor.req, {
     action: 'campaign.sandbox_funding_recorded',
     entityType: 'campaign',
     entityId: c.id,
     organizationId: c.organizationId,
     actorUserId: actor.userId,
+    before: { fundingStatus: before.status },
+    after: { fundingStatus: afterStatus },
     metadata: {
       simulated: true,
+      from: before.status,
+      to: afterStatus,
       sandboxFundingRecordId: record.id,
       simulatedRewardBudgetMinor: record.simulatedRewardBudgetMinor.toString(),
       appEnv: record.appEnv,

@@ -26,6 +26,8 @@ const pg = new EmbeddedPostgres({
   user: 'clipx',
   password: 'clipx-local-dev',
   persistent: true,
+  // UTF-8 regardless of the OS locale (Windows defaults to WIN1252, which rejects Hindi text).
+  initdbFlags: ['--encoding=UTF8', '--no-locale'],
   postgresFlags: ['-c', 'listen_addresses=localhost'],
 });
 
@@ -35,6 +37,21 @@ if (fresh) {
   await pg.createDatabase('clipx');
 }
 console.warn('PostgreSQL running: postgresql://clipx:clipx-local-dev@localhost:54329/clipx');
+try {
+  const client = pg.getPgClient('clipx');
+  await client.connect();
+  const { rows } = await client.query("SELECT current_setting('server_encoding') AS enc");
+  await client.end();
+  if (rows[0]?.enc !== 'UTF8') {
+    console.warn(
+      `WARNING: this cluster uses ${rows[0]?.enc} encoding, so non-Latin-1 text (e.g. Hindi) fails. ` +
+        'It was created before UTF-8 was enforced. To fix it, stop this script, delete .local/pg ' +
+        '(local development data only) and run pnpm db:start, db:migrate and db:seed again.',
+    );
+  }
+} catch {
+  // The encoding check is advisory; the database keeps running.
+}
 console.warn('Press Ctrl+C to stop.');
 
 const stop = async () => {

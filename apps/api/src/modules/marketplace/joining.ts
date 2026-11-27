@@ -204,15 +204,17 @@ export async function joinCampaign(
 
 /** Use one invitation atomically: never beyond max_uses, never after expiry or revocation. */
 async function consumeInvitation(tx: Tx, req: Request, invitationId: string, orgId: string) {
-  const used = await tx.$executeRaw`
+  const rows = await tx.$queryRaw<{ type: string; status: string; use_count: number }[]>`
     UPDATE campaign_invitations
        SET use_count = use_count + 1,
            status = CASE WHEN type = 'ASSIGNED' THEN 'ACCEPTED'::campaign_invitation_status ELSE status END
      WHERE id = ${invitationId}::uuid
        AND status = 'PENDING'
        AND expires_at > now()
-       AND (max_uses IS NULL OR use_count < max_uses)`;
-  if (used !== 1) {
+       AND (max_uses IS NULL OR use_count < max_uses)
+     RETURNING type::text AS type, status::text AS status, use_count`;
+  const used = rows[0];
+  if (rows.length !== 1 || !used) {
     throw new AppError('INVALID_TOKEN', 'This invitation is no longer valid.');
   }
   await audit(tx, req, {
@@ -220,6 +222,9 @@ async function consumeInvitation(tx: Tx, req: Request, invitationId: string, org
     entityType: 'campaign_invitation',
     entityId: invitationId,
     organizationId: orgId,
+    before: { status: 'PENDING', useCount: used.use_count - 1 },
+    after: { status: used.status, useCount: used.use_count },
+    metadata: { type: used.type, from: 'PENDING', to: used.status },
   });
 }
 
@@ -393,12 +398,16 @@ export async function declineInvitation(ctx: AppContext, req: Request, tokenOrId
       });
       if (r.count !== 1) throw new AppError('INVALID_TOKEN');
     }
+    // A shared LINK stays usable by others, so only ASSIGNED invitations change status.
+    const to = inv.type === 'ASSIGNED' ? 'DECLINED' : 'PENDING';
     await audit(tx, req, {
       action: 'campaign.invitation_declined',
       entityType: 'campaign_invitation',
       entityId: inv.id,
       organizationId: inv.campaign.organizationId,
-      metadata: { type: inv.type },
+      before: { status: 'PENDING' },
+      after: { status: to },
+      metadata: { type: inv.type, from: 'PENDING', to },
     });
     return {
       invitationId: inv.id,
