@@ -7,3 +7,4 @@ export * from './campaigns';
 export * from './engagement';
 export * from './notifications';
 export * from './creators';
+export * from './marketplace';
