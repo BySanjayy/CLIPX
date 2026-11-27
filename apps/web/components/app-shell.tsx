@@ -4,16 +4,24 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { LogOut, Menu, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, LogOut, Menu, MoreHorizontal, X } from 'lucide-react';
 import { Button, Logo, Skeleton, cn } from '@clipx/ui';
 import { api } from '@/lib/api';
-import { ADMIN_NAV, BRAND_NAV, CREATOR_NAV } from '@/lib/nav';
+import {
+  ADMIN_NAV,
+  AGENCY_NAV,
+  BRAND_NAV,
+  CREATOR_NAV,
+  CURRENT_BUILD_PHASE,
+  MOBILE_TABS,
+} from '@/lib/nav';
 import { useMe, useWorkspaces } from './use-me';
 
-type Area = 'creator' | 'brand' | 'admin';
+type Area = 'creator' | 'brand' | 'agency' | 'admin';
 const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = {
   creator: 'dark',
   brand: 'light',
+  agency: 'light',
   admin: 'light',
 };
 
@@ -22,7 +30,7 @@ const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = {
  * pages render only for a signed-in user; the API re-checks every request.
  * Theme: area default (D-007) unless the user saved a preference on their account.
  */
-const NAV = { creator: CREATOR_NAV, brand: BRAND_NAV, admin: ADMIN_NAV };
+const NAV = { creator: CREATOR_NAV, brand: BRAND_NAV, agency: AGENCY_NAV, admin: ADMIN_NAV };
 
 export function AppShell({ area, children }: { area: Area; children: React.ReactNode }) {
   const nav = NAV[area];
@@ -31,6 +39,24 @@ export function AppShell({ area, children }: { area: Area; children: React.React
   const pathname = usePathname();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  // Collapsed 72 px desktop sidebar (MS §7). Per-viewer convenience only, so browser storage is fine.
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem('clipx.sidebar.collapsed') === '1');
+    } catch {
+      /* storage unavailable: keep expanded */
+    }
+  }, []);
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      try {
+        window.localStorage.setItem('clipx.sidebar.collapsed', c ? '0' : '1');
+      } catch {
+        /* ignore */
+      }
+      return !c;
+    });
   const workspaces = useWorkspaces(!!me.data);
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
@@ -65,11 +91,14 @@ export function AppShell({ area, children }: { area: Area; children: React.React
     router.push(organizationId ? '/brand' : '/creator');
   };
 
-  const sidebar = (
-    <nav aria-label={`${area} navigation`} className="flex flex-col gap-6 p-4">
+  const renderNav = (compact: boolean) => (
+    <nav
+      aria-label={`${area} navigation`}
+      className={cn('flex flex-col gap-6', compact ? 'p-2' : 'p-4')}
+    >
       {groups.map((g) => (
         <div key={g} className="flex flex-col gap-1">
-          {g && (
+          {g && !compact && (
             <p className="px-3 text-xs font-semibold uppercase tracking-wide text-fg-muted">{g}</p>
           )}
           {nav
@@ -81,14 +110,17 @@ export function AppShell({ area, children }: { area: Area; children: React.React
                   key={n.href}
                   href={n.href}
                   aria-current={active ? 'page' : undefined}
+                  aria-label={compact ? n.label : undefined}
+                  title={compact ? n.label : undefined}
                   className={cn(
-                    'flex items-center gap-3 rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:bg-surface-muted hover:text-fg',
+                    'flex min-h-11 items-center gap-3 rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:bg-surface-muted hover:text-fg',
+                    compact && 'justify-center px-0',
                     active && 'bg-surface-muted text-fg',
                   )}
                 >
                   <n.icon className="size-4 shrink-0" aria-hidden />
-                  <span className="flex-1">{n.label}</span>
-                  {n.phase > 1 && (
+                  {!compact && <span className="flex-1">{n.label}</span>}
+                  {!compact && n.phase > CURRENT_BUILD_PHASE && (
                     <span className="text-[10px] font-semibold uppercase text-fg-muted">Soon</span>
                   )}
                 </Link>
@@ -98,6 +130,8 @@ export function AppShell({ area, children }: { area: Area; children: React.React
       ))}
     </nav>
   );
+  const sidebar = renderNav(false);
+  const tabs = MOBILE_TABS[area];
 
   return (
     <div data-theme={theme} className="min-h-dvh">
@@ -142,18 +176,38 @@ export function AppShell({ area, children }: { area: Area; children: React.React
         </div>
       </header>
       <div className="flex">
-        <aside className="sticky top-header hidden h-[calc(100dvh-4rem)] w-sidebar shrink-0 overflow-y-auto border-r border-line bg-surface lg:block">
-          {sidebar}
+        <aside
+          className={cn(
+            'sticky top-header hidden h-[calc(100dvh-4rem)] shrink-0 flex-col overflow-y-auto border-r border-line bg-surface lg:flex',
+            collapsed ? 'w-sidebar-collapsed' : 'w-sidebar',
+          )}
+        >
+          <div className="flex-1">{renderNav(collapsed)}</div>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-pressed={collapsed}
+            className="m-2 flex min-h-11 items-center justify-center gap-2 rounded-control text-sm text-fg-secondary hover:bg-surface-muted"
+          >
+            {collapsed ? (
+              <ChevronsRight className="size-4" aria-hidden />
+            ) : (
+              <>
+                <ChevronsLeft className="size-4" aria-hidden /> Collapse
+              </>
+            )}
+          </button>
         </aside>
         {open && (
           <aside
             id="app-sidebar"
-            className="fixed inset-x-0 top-header bottom-0 z-20 overflow-y-auto bg-surface lg:hidden"
+            className="fixed inset-x-0 top-header bottom-0 z-40 overflow-y-auto bg-surface lg:hidden"
           >
             {sidebar}
           </aside>
         )}
-        <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main id="main" className="min-w-0 flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-6">
           {!me.data.emailVerified && (
             <div
               role="status"
@@ -165,6 +219,40 @@ export function AppShell({ area, children }: { area: Area; children: React.React
           {children}
         </main>
       </div>
+      {/* Mobile bottom tab bar (MS §7 / DS: sidebar becomes a tab bar on small screens). */}
+      <nav
+        aria-label={`${area} quick navigation`}
+        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-line bg-surface lg:hidden"
+        style={{ gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))` }}
+      >
+        {tabs.map((t) => {
+          const active = pathname === t.href;
+          return (
+            <Link
+              key={t.href}
+              href={t.href}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-fg-secondary',
+                active && 'text-primary-ink',
+              )}
+            >
+              <t.icon className="size-5" aria-hidden />
+              {t.label}
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-controls="app-sidebar"
+          aria-expanded={open}
+          className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-fg-secondary"
+        >
+          <MoreHorizontal className="size-5" aria-hidden />
+          More
+        </button>
+      </nav>
     </div>
   );
 }
