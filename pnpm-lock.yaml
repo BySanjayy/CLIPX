@@ -50,6 +50,9 @@ importers:
       '@clipx/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@clipx/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@clipx/utilities':
         specifier: workspace:*
         version: link:../../packages/utilities
@@ -202,6 +205,9 @@ importers:
       '@clipx/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@clipx/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@clipx/utilities':
         specifier: workspace:*
         version: link:../../packages/utilities
@@ -329,6 +335,12 @@ importers:
 
   packages/integrations:
     dependencies:
+      '@clipx/config':
+        specifier: workspace:*
+        version: link:../config
+      '@clipx/database':
+        specifier: workspace:*
+        version: link:../database
       '@clipx/utilities':
         specifier: workspace:*
         version: link:../utilities

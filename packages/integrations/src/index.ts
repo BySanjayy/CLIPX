@@ -1,11 +1,9 @@
 /**
- * @clipx/integrations - Social platform (YouTube, Instagram, TikTok, X) and provider adapters: Razorpay, RazorpayX, KYC, email, storage. Adapter interfaces arrive in Phase 3/4.
- *
- * Status: SCAFFOLD ONLY (Phase 1). Implementation is scheduled for Phase 3 (D-003).
- * Nothing here may be used to move money or compute rewards yet.
+ * @clipx/integrations — provider adapters behind interfaces.
+ * Phase 2: funding gate (unfunded / sandbox, D-022), platform connection check
+ * (unavailable / sandbox, D-023), local storage + scanner (D-025).
+ * Real Razorpay, social platform and S3 adapters arrive in Phases 3-4.
  */
-export const PACKAGE_STATUS = {
-  name: '@clipx/integrations',
-  implemented: false,
-  plannedPhase: 3,
-} as const;
+export * from './funding';
+export * from './platform-connections';
+export * from './storage';

@@ -12,6 +12,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@clipx/config": "workspace:*",
+    "@clipx/database": "workspace:*",
     "@clipx/utilities": "workspace:*"
   },
   "devDependencies": {

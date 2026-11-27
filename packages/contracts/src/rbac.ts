@@ -54,6 +54,9 @@ export const ORG_PERMISSIONS = [
   'billing:read',
   'billing:fund',
   'agency:clients:manage',
+  'campaign:applications:review',
+  'campaign:invitations:manage',
+  'creators:lists:manage',
 ] as const;
 export type OrgPermission = (typeof ORG_PERMISSIONS)[number];
 
@@ -74,6 +77,9 @@ export const PLATFORM_PERMISSIONS = [
   'finance:adjustment:propose',
   'finance:adjustment:approve',
   'finance:payout:approve',
+  'admin:campaigns:review',
+  'admin:featured:manage',
+  'admin:categories:manage',
 ] as const;
 export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
 
@@ -85,7 +91,12 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
   brand_owner: [...ORG_PERMISSIONS],
   brand_admin: ORG_PERMISSIONS.filter((p) => p !== 'org:delete'),
   // A moderator reviews content but cannot move money or change budgets.
-  brand_moderator: [...ORG_READ, 'submission:review', 'org:members:read'],
+  brand_moderator: [
+    ...ORG_READ,
+    'submission:review',
+    'org:members:read',
+    'campaign:applications:review',
+  ],
   // An analyst reads data but cannot modify campaign budgets.
   brand_analyst: [...ORG_READ, 'analytics:read', 'billing:read'],
   brand_member: [...ORG_READ],
@@ -99,6 +110,9 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
     'submission:review',
     'analytics:read',
     'agency:clients:manage',
+    'campaign:applications:review',
+    'campaign:invitations:manage',
+    'creators:lists:manage',
   ],
 };
 
@@ -124,6 +138,9 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformRole, readonly PlatformPe
     'admin:audit:read',
     'admin:flags:manage',
     'admin:settings:manage',
+    'admin:campaigns:review',
+    'admin:featured:manage',
+    'admin:categories:manage',
   ],
   super_admin: [...PLATFORM_PERMISSIONS],
 };

@@ -19,7 +19,8 @@
     "@prisma/client": "7.10.1",
     "nodemailer": "10.6.1",
     "pg": "8.23.1",
-    "pino": "10.4.0"
+    "pino": "10.4.0",
+    "@clipx/integrations": "workspace:*"
   },
   "devDependencies": {
     "@types/nodemailer": "8.0.2",

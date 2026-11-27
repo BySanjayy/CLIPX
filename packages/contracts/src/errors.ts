@@ -15,6 +15,11 @@ export const ERROR_CODES = [
   'EMAIL_NOT_VERIFIED',
   'INVALID_TOKEN',
   'REAUTHENTICATION_REQUIRED',
+  // Phase 2 (D-031)
+  'INVALID_CAMPAIGN_TRANSITION',
+  'CAMPAIGN_INCOMPLETE',
+  'INCOMPATIBLE_REWARD_SETTINGS',
+  'UPLOAD_REJECTED',
   // MS §39
   'AUTH_REQUIRED',
   'INVALID_CREDENTIALS',
@@ -62,6 +67,10 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   EMAIL_NOT_VERIFIED: 403,
   INVALID_TOKEN: 400,
   REAUTHENTICATION_REQUIRED: 403,
+  INVALID_CAMPAIGN_TRANSITION: 409,
+  CAMPAIGN_INCOMPLETE: 422,
+  INCOMPATIBLE_REWARD_SETTINGS: 422,
+  UPLOAD_REJECTED: 422,
   AUTH_REQUIRED: 401,
   INVALID_CREDENTIALS: 401,
   PERMISSION_DENIED: 403,
@@ -109,4 +118,11 @@ export const ERROR_MESSAGES: Partial<Record<ErrorCode, string>> = {
   INVALID_TOKEN: 'This link is invalid or has expired.',
   FEATURE_DISABLED: 'This feature is not available yet.',
   REAUTHENTICATION_REQUIRED: 'Confirm your password to continue with this action.',
+  INVALID_CAMPAIGN_TRANSITION: 'This action is not possible in the current campaign state.',
+  CAMPAIGN_INCOMPLETE: 'Some campaign steps are incomplete. Finish them and try again.',
+  INCOMPATIBLE_REWARD_SETTINGS: 'These reward settings do not match the selected reward model.',
+  CAMPAIGN_NOT_FUNDED: 'This campaign has no confirmed funding yet.',
+  SOCIAL_ACCOUNT_NOT_CONNECTED:
+    'Connect a supported social account to join. Platform connections launch with social integrations.',
+  UPLOAD_REJECTED: 'This file was rejected.',
 };
