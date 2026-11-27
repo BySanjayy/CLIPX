@@ -6,12 +6,12 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-27 (Session 3, Phase 1 closure review) |
-| Last approved phase | Phase 1 approved 2026-11-27 (`APPROVE PHASE 1`) |
-| Current phase | **Phase 1: closure review done; awaiting user decisions (PHASE2_READINESS.md)** |
-| Phase status | Foundation built, re-verified, 17 defects fixed with tests. Partial/deferred items classified A-D in PHASE2_READINESS.md §5. |
-| Next phase approved? | **No.** Phase 2 must not start without explicit approval. |
-| Git | Branch `feat/clipx-foundation` (from `main` d5ef529). Latest checkpoint: see `git log -1`. Not merged to `main`. No remote. |
+| Last updated | 2026-11-27 (Session 4, Phase 2 in progress) |
+| Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-031) |
+| Current phase | **Phase 2: IN_PROGRESS** on `feat/clipx-marketplace` |
+| Phase status | Security follow-ups, schema, shared foundations and UI foundations committed. API workstreams A-D running in agent worktrees; web screens next. |
+| Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
+| Git | `main` fast-forwarded to `a5284cd` and tagged `phase-1`; `feat/clipx-foundation` unchanged; work on `feat/clipx-marketplace` (from main). No remote. |
 | Uncommitted changes | None after the final Phase 1 commit |
 
 ## Phase plan (EP §4, mapping in D-003)
@@ -19,8 +19,8 @@
 | Phase | Scope | Status | Approved? |
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
-| 1 | Foundation, architecture, design system, core infrastructure | CLOSURE REVIEW DONE — AWAITING DECISIONS | Yes (2026-11-27) |
-| 2 | Core marketplace and user workflows | NOT_STARTED | No |
+| 1 | Foundation, architecture, design system, core infrastructure | COMPLETE (closure-reviewed, tag `phase-1`) | Yes (2026-11-27) |
+| 2 | Core marketplace and user workflows | IN_PROGRESS | Yes (2026-11-27) |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
@@ -65,6 +65,16 @@ User approved Phase 1; answered: clear npm cache + Temp (D-018), portable Postgr
 6. OPENAPI.yaml aligned to code (YAML valid, 467 refs resolve). Phase 2 scope proposal written (`PHASE2_SCOPE_PROPOSAL.md`).
 7. Matrix re-checked: overclaimed rows downgraded (REQ-05.04, 08.01, 31.09), newly verified rows upgraded.
 
+### Session 4 — 2026-11-27 (Phase 2, part 1)
+User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark theme (provisional), sandbox funding, platform stub, DB-polled jobs, storage gate, admin approvals gate, 8-step builder, no fees, switch naming. Recorded as D-019..D-031.
+1. Git: verified state, `main` fast-forwarded (`--ff-only` equivalent) to `a5284cd`, tag `phase-1`, branch `feat/clipx-marketplace`.
+2. `6fe4e33` security: TRUST_PROXY + production gate, approved rate limits, per-(email, IP) login throttling (no lockout), 10 s refresh grace, 12 h admin sessions + re-auth, terms acceptance stored, invite caps, email-name sanitising, outbox retention job, flags single source, `effect` override (audit clean).
+3. `6d6f1a4` schema: 23 Phase 2 tables + reviewed constraints/triggers; 16 categories seeded.
+4. `b606fde`/`e8306aa` foundations: contracts (transitions, builder, reward rules), integrations (funding gate, platform check, storage/scan), access rules, notify(), uploads, test harness, router stubs.
+5. `2726857` D-031; `a8b4321` UI controls + shell (collapsed sidebar, mobile tab bar, agency area).
+6. API workstreams A (campaigns/admin/jobs/dev seed), B (discovery/joining/applications/invitations/bookmarks/featured/categories/sandbox connections), C (creators/onboarding/dashboards/org brands/agency/lists), D (notifications/support/referrals/leaderboard) running in agent worktrees under `.claude/worktrees/` (git-ignored); to be reviewed and merged.
+7. Disk: 2.3 GB free after the worktree installs — no new installs (Storybook) until worktrees are removed.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
@@ -79,4 +89,4 @@ User approved Phase 1; answered: clear npm cache + Temp (D-018), portable Postgr
 See `docs/PHASE2_READINESS.md` §5 (G-01..G-25, classified A-D). Most important open items: client-IP derivation behind the proxy (G-01), in-memory rate limits (G-02), CSP `'unsafe-inline'` (G-03), outbox retention schedule (G-04), terms acceptance not persisted (G-05), refresh-reuse grace (G-06), lockout DoS (G-07), invite abuse caps (G-08), audit high in Prisma tooling (G-13).
 
 ## Exact next action
-Wait for the user's decisions on PHASE2_READINESS.md §6-§8 and explicit approval. Do not start Phase 2, write Phase 2 code, or merge branches before that.
+When the four API agents report: review each branch (`git log`/`git diff main..`), merge into `feat/clipx-marketplace`, run the full suite, remove the worktrees (`git worktree remove`), then install Storybook and build the Phase 2 web screens, e2e (9 viewports, WCAG 2.2 AA light+dark) and the Phase 2 report.

@@ -1,11 +1,11 @@
 # CLIPX — Session Handoff
 
-**Updated:** 2026-11-27, end of Session 3 (Phase 1 closure review complete, awaiting decisions)
+**Updated:** 2026-11-27, Session 4 (Phase 2 in progress)
 
 ## 1. Where things stand
 - **Project:** CLIPX, creator rewards marketplace owned by LIMAT. India first, INR.
-- **Phase:** Phase 1 closure review done (`docs/PHASE2_READINESS.md`). **Phase 2 is NOT approved.** Wait for the user's decisions (§6-§8 there) and explicit approval. Do not merge.
-- **Git:** repo root `C:\Users\SEC\Desktop\Claude\Clipx`. Work is on branch **`feat/clipx-foundation`** (not merged into `main`). No remote. `git log --oneline main..feat/clipx-foundation` lists the Phase 1 commits.
+- **Phase:** **Phase 2 approved and IN PROGRESS** (decisions D-019..D-031). Phase 3 NOT approved. No real payments, payouts, withdrawals or platform integrations.
+- **Git:** branch **`feat/clipx-marketplace`** (from `main` = tag `phase-1` = `a5284cd`). `feat/clipx-foundation` unchanged. No remote. Agent worktrees may exist under `.claude/worktrees/` (git-ignored) until merged.
 - **Implemented:** see `docs/ARCHITECTURE.md` §1 and `docs/FEATURE_MATRIX.md` (36 VERIFIED, 29 IMPLEMENTED_UNVERIFIED, 40 IN_PROGRESS, 7 FEATURE_GATED, 3 DEFERRED_WITH_REASON, 4 BLOCKED, 325 NOT_STARTED of 444). Open gaps: `docs/PHASE2_READINESS.md` §5. Phase 2 proposal: `docs/PHASE2_SCOPE_PROPOSAL.md`.
 
 ## 2. Do NOT treat these as complete
@@ -45,10 +45,8 @@ E2E reads one-time tokens from the outbox, so run it **without** the worker (the
 - Tax/legal/fund-custody unresolved (D-013, COMPLIANCE_CHECKLIST). Real money disabled by config.
 - Single-instance assumptions (in-memory rate limits) must be removed before scaling.
 
-## 7. Next steps (only after explicit approval)
-1. Record the user's answers on D-019/D-020/D-021/dark theme and the Phase 2 "before" decisions (PHASE2_READINESS.md §5-§8) in DECISIONS.md as APPROVED or rejected.
-2. Branch per the approved strategy (recommended: `main` fast-forward to `feat/clipx-foundation`, tag `phase-1`, then `feat/clipx-marketplace` from `main`). Never rebase or delete `feat/clipx-foundation`.
-3. Start Phase 2 per `docs/PHASE2_SCOPE_PROPOSAL.md` as amended by the decisions.
+## 7. Next steps
+See DEVELOPMENT_PROGRESS.md "Exact next action". Phase 2 scope: docs/PHASE2_SCOPE_PROPOSAL.md (approved) + DECISIONS D-019..D-031. At the end of Phase 2: stop, report, wait for approval.
 
 ## 8. Startup checklist for the next session
 Read: MASTER_SPECIFICATION → MASTER_EXECUTION_PROMPT → DEVELOPMENT_PROGRESS → SESSION_HANDOFF → FEATURE_MATRIX → DECISIONS → ARCHITECTURE. Then:
