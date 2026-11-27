@@ -275,14 +275,34 @@ export function CursorPagination({
 }) {
   const cls =
     'inline-flex min-h-11 items-center gap-1 rounded-control border border-line-control px-4 text-sm font-medium text-fg hover:bg-surface-muted disabled:opacity-50';
+  const id = React.useId();
+  // A disabled control says why (REQ-08.17): screen readers hear the reason with the button.
   return (
     <nav aria-label={label} className="flex items-center justify-between gap-2">
-      <button type="button" className={cls} onClick={onPrevious} disabled={!hasPrevious}>
+      <button
+        type="button"
+        className={cls}
+        onClick={onPrevious}
+        disabled={!hasPrevious}
+        aria-describedby={hasPrevious ? undefined : `${id}-first`}
+      >
         <ChevronLeft className="size-4" aria-hidden /> Previous
       </button>
-      <button type="button" className={cls} onClick={onNext} disabled={!hasNext}>
+      <button
+        type="button"
+        className={cls}
+        onClick={onNext}
+        disabled={!hasNext}
+        aria-describedby={hasNext ? undefined : `${id}-last`}
+      >
         Next <ChevronRight className="size-4" aria-hidden />
       </button>
+      <span id={`${id}-first`} className="sr-only">
+        This is the first page.
+      </span>
+      <span id={`${id}-last`} className="sr-only">
+        There are no more results.
+      </span>
     </nav>
   );
 }
