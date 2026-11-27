@@ -5,3 +5,4 @@ export * from './auth';
 export * from './organizations';
 export * from './campaigns';
 export * from './engagement';
+export * from './notifications';

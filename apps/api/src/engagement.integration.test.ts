@@ -286,10 +286,14 @@ describe('notification preferences', () => {
       }),
     ).toMatchObject({ inApp: false, email: true });
 
-    // In-app off: no row, email still queued.
+    // In-app off: no visible notification (only a hidden dedupe row), email still queued once,
+    // and a replay of the same event queues no second email.
+    await send({ userId, type: 'campaign_paused', dedupeKey: 'campaign_paused:p1' });
     await send({ userId, type: 'campaign_paused', dedupeKey: 'campaign_paused:p1' });
     expect(
-      await h.db.notification.count({ where: { userId, dedupeKey: 'campaign_paused:p1' } }),
+      await h.db.notification.count({
+        where: { userId, dedupeKey: 'campaign_paused:p1', deletedAt: null },
+      }),
     ).toBe(0);
     expect(await emailEvents(userId, 'campaign_paused:p1')).toHaveLength(1);
     // Email off: row created, no outbox email.
