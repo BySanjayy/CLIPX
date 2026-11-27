@@ -1,5 +1,7 @@
-import { ComingSoon } from '@/components/coming-soon';
+import { CreatorDashboard } from '@/components/creator/dashboard';
+
+export const metadata = { title: 'Creator home' };
 
 export default function CreatorHome() {
-  return <ComingSoon title="Creator home" phase={2} />;
+  return <CreatorDashboard />;
 }

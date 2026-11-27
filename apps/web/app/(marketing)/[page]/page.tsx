@@ -50,11 +50,6 @@ const PAGES: Record<
     lead: `${BRAND.name} is a creator rewards marketplace built by ${BRAND.parentCompany} for India.`,
     pending: 'Company story and team details will be added with approved copy.',
   },
-  discover: {
-    title: 'Discover campaigns',
-    lead: 'Browse live campaigns by platform, category and reward model.',
-    pending: 'The public campaign marketplace opens in phase 2. No campaigns are live yet.',
-  },
   help: {
     title: 'Help centre',
     lead: 'Answers to common questions about accounts, campaigns and payouts.',
