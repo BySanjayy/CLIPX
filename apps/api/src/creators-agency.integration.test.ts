@@ -162,6 +162,8 @@ describe('client invitation, acceptance and delegated access', () => {
         where: {
           topic: 'email.notification',
           aggregateId: { in: [client.userId, clientAdmin.userId] },
+          // Welcome emails (sent on email verification) are also email.notification events.
+          payload: { path: ['type'], equals: 'agency_client_invitation' },
         },
       }),
     ).toBe(2);

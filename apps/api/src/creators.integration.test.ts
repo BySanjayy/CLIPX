@@ -419,7 +419,8 @@ describe('creator dashboard (MS §13, non-financial only)', () => {
     expect(data.activeCampaigns).toEqual({ count: 1 });
     expect(data.applications).toEqual({ pending: 1 });
     expect(data.bookmarks).toEqual({ count: 1 });
-    expect(data.notifications).toEqual({ unread: 1 });
+    // 1 unread seeded above + the real welcome notification created at email verification.
+    expect(data.notifications).toEqual({ unread: 2 });
     expect(data.onboarding).toMatchObject({ completed: false, currentStep: 1 });
     expect(data.socialConnections).toEqual({ status: 'available_later' });
     expect(data.recommendedCampaigns).toEqual([]);
@@ -446,7 +447,7 @@ describe('creator dashboard (MS §13, non-financial only)', () => {
       activeCampaigns: { count: 0 },
       applications: { pending: 0 },
       bookmarks: { count: 0 },
-      notifications: { unread: 0 },
+      notifications: { unread: 1 }, // the welcome notification (real, created at verification)
       financialOverview: null,
       performanceOverview: null,
     });
