@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { pino } from 'pino';
 import { loadServerEnv } from '@clipx/config';
 import { createPrismaClient } from '@clipx/database';
+import { campaignExpirationJob, campaignSchedulingJob } from './campaign-jobs';
 import { fileTransport, smtpTransport } from './email';
 import { PollingScheduler } from './jobs';
 import { relayOnce } from './relay';
@@ -29,7 +30,11 @@ const opts = {
 };
 let stopping = false;
 // Database-polled jobs (D-024). Phase 2 domain jobs register here.
-const scheduler = new PollingScheduler([outboxRetentionJob]);
+const scheduler = new PollingScheduler([
+  outboxRetentionJob,
+  campaignSchedulingJob(env),
+  campaignExpirationJob(),
+]);
 
 async function loop() {
   logger.info({ transport: env.EMAIL_TRANSPORT }, 'worker started');

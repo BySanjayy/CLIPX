@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint src",
     "test": "vitest run",
-    "test:integration": "vitest run"
+    "test:integration": "vitest run",
+    "seed:dev": "tsx --env-file-if-exists=../../.env src/dev-seed.ts"
   },
   "dependencies": {
     "@clipx/auth": "workspace:*",
