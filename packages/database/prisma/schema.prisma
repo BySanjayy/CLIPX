@@ -87,20 +87,31 @@ model User {
   updatedAt            DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
   version              Int             @default(1)
 
-  activeOrganization  Organization?          @relation("ActiveOrganization", fields: [activeOrganizationId], references: [id], onDelete: SetNull)
-  profile             UserProfile?
-  creatorProfile      CreatorProfile?
-  sessions            AuthSession[]
-  emailVerifications  EmailVerification[]
-  phoneVerifications  PhoneVerification[]
-  passwordResetTokens PasswordResetToken[]
-  roles               UserRole[]             @relation("UserRoles")
-  rolesGranted        UserRole[]             @relation("RoleGrantedBy")
-  twoFactor           TwoFactorCredential?
-  legalAcceptances    LegalAcceptance[]
-  memberships         OrganizationMember[]
-  invitationsSent     OrganizationInvitation[]
-  organizationsCreated Organization[]        @relation("OrganizationCreatedBy")
+  activeOrganization      Organization?               @relation("ActiveOrganization", fields: [activeOrganizationId], references: [id], onDelete: SetNull)
+  profile                 UserProfile?
+  creatorProfile          CreatorProfile?
+  sessions                AuthSession[]
+  emailVerifications      EmailVerification[]
+  phoneVerifications      PhoneVerification[]
+  passwordResetTokens     PasswordResetToken[]
+  roles                   UserRole[]                  @relation("UserRoles")
+  rolesGranted            UserRole[]                  @relation("RoleGrantedBy")
+  twoFactor               TwoFactorCredential?
+  legalAcceptances        LegalAcceptance[]
+  files                   File[]                      @relation("FileOwner")
+  campaignsCreated        Campaign[]                  @relation("CampaignCreatedBy")
+  campaignMemberships     CampaignMember[]            @relation("CampaignMemberships")
+  campaignApplications    CampaignApplication[]       @relation("CampaignApplications")
+  campaignBookmarks       CampaignBookmark[]          @relation("CampaignBookmarks")
+  creatorPreference       CreatorPreference?
+  sandboxConnections      SandboxPlatformConnection[] @relation("SandboxConnections")
+  notifications           Notification[]              @relation("Notifications")
+  notificationPreferences NotificationPreference[]    @relation("NotificationPreferences")
+  supportTickets          SupportTicket[]             @relation("TicketRequester")
+  referralCode            ReferralCode?               @relation("ReferralCodes")
+  memberships             OrganizationMember[]
+  invitationsSent         OrganizationInvitation[]
+  organizationsCreated    Organization[]              @relation("OrganizationCreatedBy")
 
   @@map("users")
 }
@@ -125,10 +136,21 @@ model UserProfile {
 
 /// Minimal creator profile created at signup. Onboarding fields arrive in Phase 2 (MS §12).
 model CreatorProfile {
-  userId    String   @id @map("user_id") @db.Uuid
-  handle    String?  @unique @db.VarChar(40)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  userId                String    @id @map("user_id") @db.Uuid
+  /// Public username (MS §12 "Username"); lowercase a-z0-9_ (CHECK in migration).
+  handle                String?   @unique @db.VarChar(40)
+  displayName           String?   @map("display_name") @db.VarChar(80)
+  bio                   String?   @db.VarChar(500)
+  avatarFileId          String?   @map("avatar_file_id") @db.Uuid
+  niches                String[]
+  languages             String[]
+  experienceLevel       String?   @map("experience_level") @db.VarChar(20)
+  profilePublic         Boolean   @default(false) @map("profile_public")
+  leaderboardOptIn      Boolean   @default(false) @map("leaderboard_opt_in")
+  onboardingStep        Int       @default(1) @map("onboarding_step")
+  onboardingCompletedAt DateTime? @map("onboarding_completed_at") @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
@@ -137,15 +159,15 @@ model CreatorProfile {
 
 /// One row per signed-in device. Also the refresh-token family: revoking it kills all its tokens.
 model AuthSession {
-  id            String    @id @default(uuid()) @db.Uuid
-  userId        String    @map("user_id") @db.Uuid
-  userAgent     String?   @map("user_agent") @db.VarChar(400)
-  ipAddress     String?   @map("ip_address") @db.VarChar(64)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  lastUsedAt    DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
-  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
-  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
-  revokedReason String?   @map("revoked_reason") @db.VarChar(40)
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  userAgent         String?   @map("user_agent") @db.VarChar(400)
+  ipAddress         String?   @map("ip_address") @db.VarChar(64)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt        DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedReason     String?   @map("revoked_reason") @db.VarChar(40)
   /// Last password re-entry on this session (recent authentication for admin actions, D-019).
   reauthenticatedAt DateTime? @map("reauthenticated_at") @db.Timestamptz(6)
 
@@ -308,13 +330,15 @@ model Organization {
   updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   version     Int                @default(1)
 
-  createdBy     User                     @relation("OrganizationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  members       OrganizationMember[]
-  invitations   OrganizationInvitation[]
-  brands        OrganizationBrand[]
-  activeUsers   User[]                   @relation("ActiveOrganization")
-  agencyClients AgencyClient[]           @relation("AgencyOrg")
-  clientOf      AgencyClient[]           @relation("ClientOrg")
+  createdBy         User                     @relation("OrganizationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  members           OrganizationMember[]
+  invitations       OrganizationInvitation[]
+  brands            OrganizationBrand[]
+  activeUsers       User[]                   @relation("ActiveOrganization")
+  agencyClients     AgencyClient[]           @relation("AgencyOrg")
+  clientOf          AgencyClient[]           @relation("ClientOrg")
+  campaigns         Campaign[]
+  savedCreatorLists SavedCreatorList[]
 
   @@map("organizations")
 }
@@ -364,24 +388,33 @@ model OrganizationBrand {
   name           String    @db.VarChar(120)
   slug           String    @db.VarChar(80)
   logoUrl        String?   @map("logo_url") @db.VarChar(500)
+  logoFileId     String?   @map("logo_file_id") @db.Uuid
+  description    String?   @db.VarChar(1000)
+  websiteUrl     String?   @map("website_url") @db.VarChar(300)
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz(6)
   verifiedAt     DateTime? @map("verified_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   version        Int       @default(1)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  campaigns    Campaign[]
 
   @@unique([organizationId, slug])
   @@map("organization_brands")
 }
 
 model AgencyClient {
-  id             String    @id @default(uuid()) @db.Uuid
-  agencyOrgId    String    @map("agency_org_id") @db.Uuid
-  clientOrgId    String    @map("client_org_id") @db.Uuid
-  status         String    @default("pending") @db.VarChar(20)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  endedAt        DateTime? @map("ended_at") @db.Timestamptz(6)
+  id           String    @id @default(uuid()) @db.Uuid
+  agencyOrgId  String    @map("agency_org_id") @db.Uuid
+  clientOrgId  String    @map("client_org_id") @db.Uuid
+  /// invited | active | declined | ended (CHECK in migration)
+  status       String    @default("invited") @db.VarChar(20)
+  invitedById  String?   @map("invited_by_id") @db.Uuid
+  acceptedById String?   @map("accepted_by_id") @db.Uuid
+  acceptedAt   DateTime? @map("accepted_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  endedAt      DateTime? @map("ended_at") @db.Timestamptz(6)
 
   agency Organization @relation("AgencyOrg", fields: [agencyOrgId], references: [id], onDelete: Restrict)
   client Organization @relation("ClientOrg", fields: [clientOrgId], references: [id], onDelete: Restrict)
@@ -520,3 +553,603 @@ model LegalAcceptance {
   @@map("legal_acceptances")
 }
 
+// ───────────── Phase 2: marketplace (MS §15-§17, §29, §41, §44; D-022..D-030) ─────────────
+
+enum Platform {
+  YOUTUBE
+  INSTAGRAM
+  TIKTOK
+  FACEBOOK
+  X
+
+  @@map("platform")
+}
+
+enum ContentType {
+  CLIPPING
+  UGC
+  LOGO_PLACEMENT
+  SOUND_PROMOTION
+  SLIDESHOW
+  SPONSORED_ORIGINAL
+  CUSTOM
+
+  @@map("content_type")
+}
+
+enum RewardModel {
+  CPM
+  FIXED_PER_POST
+  RETAINER
+  REWARD_POOL
+
+  @@map("reward_model")
+}
+
+enum CampaignVisibility {
+  PUBLIC
+  APPLICATION_ONLY
+  PRIVATE
+
+  @@map("campaign_visibility")
+}
+
+/// MS §16 (STATE_MACHINES §1).
+enum CampaignStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  FUNDING_REQUIRED
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  SUBMISSIONS_CLOSED
+  SETTLING
+  COMPLETED
+  ARCHIVED
+  REJECTED
+  CANCELLED
+  SUSPENDED
+
+  @@map("campaign_status")
+}
+
+enum MembershipStatus {
+  ACTIVE
+  LEFT
+  REMOVED
+
+  @@map("membership_status")
+}
+
+enum JoinedVia {
+  OPEN_JOIN
+  APPLICATION
+  INVITATION
+
+  @@map("joined_via")
+}
+
+/// MS §17.
+enum ApplicationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+  EXPIRED
+
+  @@map("application_status")
+}
+
+enum CampaignInvitationType {
+  LINK
+  ASSIGNED
+
+  @@map("campaign_invitation_type")
+}
+
+enum CampaignInvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+  EXPIRED
+
+  @@map("campaign_invitation_status")
+}
+
+enum AssetKind {
+  THUMBNAIL
+  COVER
+  SOURCE_MATERIAL
+  EXAMPLE_VIDEO
+  BRAND_KIT
+
+  @@map("asset_kind")
+}
+
+enum AssetAccess {
+  PUBLIC
+  MEMBERS_ONLY
+
+  @@map("asset_access")
+}
+
+/// D-025: only `clean` files are ever served.
+enum ScanStatus {
+  pending
+  clean
+  rejected
+
+  @@map("scan_status")
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING_USER
+  ESCALATED
+  RESOLVED
+  CLOSED
+
+  @@map("ticket_status")
+}
+
+enum TicketCategory {
+  ACCOUNT
+  CAMPAIGN
+  PAYMENTS
+  TECHNICAL
+  COPYRIGHT
+  REPORT_CAMPAIGN
+  OTHER
+
+  @@map("ticket_category")
+}
+
+/// Uploaded file metadata (D-025). Bytes live behind the StorageAdapter, never public.
+model File {
+  id             String     @id @default(uuid()) @db.Uuid
+  ownerUserId    String     @map("owner_user_id") @db.Uuid
+  organizationId String?    @map("organization_id") @db.Uuid
+  purpose        String     @db.VarChar(40)
+  storageKey     String     @unique @map("storage_key") @db.VarChar(200)
+  originalName   String     @map("original_name") @db.VarChar(200)
+  contentType    String     @map("content_type") @db.VarChar(100)
+  sizeBytes      Int        @map("size_bytes")
+  sha256         String     @db.Char(64)
+  scanStatus     ScanStatus @default(pending) @map("scan_status")
+  scanDetail     String?    @map("scan_detail") @db.VarChar(200)
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  owner          User            @relation("FileOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  campaignAssets CampaignAsset[]
+
+  @@index([ownerUserId])
+  @@map("files")
+}
+
+model CampaignCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  slug      String   @unique @db.VarChar(60)
+  name      String   @db.VarChar(80)
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campaigns Campaign[]
+
+  @@map("campaign_categories")
+}
+
+/// MS §29 campaign. Draft fields are editable; publish freezes a rule version (MS §15 step 8).
+model Campaign {
+  id                         String             @id @default(uuid()) @db.Uuid
+  organizationId             String             @map("organization_id") @db.Uuid
+  brandId                    String?            @map("brand_id") @db.Uuid
+  categoryId                 String?            @map("category_id") @db.Uuid
+  title                      String             @db.VarChar(120)
+  slug                       String             @unique @db.VarChar(100)
+  shortDescription           String?            @map("short_description") @db.VarChar(280)
+  description                String?            @db.Text
+  objective                  String?            @db.VarChar(500)
+  thumbnailFileId            String?            @map("thumbnail_file_id") @db.Uuid
+  coverFileId                String?            @map("cover_file_id") @db.Uuid
+  contentType                ContentType?       @map("content_type")
+  customFormatNote           String?            @map("custom_format_note") @db.VarChar(300)
+  rewardModel                RewardModel?       @map("reward_model")
+  /// Model-specific settings (MS §15 step 3/5), validated per model; paise as strings.
+  rewardRules                Json               @default("{}") @map("reward_rules")
+  /// Requested reward budget in paise. Never treated as confirmed funding (MS §35).
+  requestedRewardBudgetMinor BigInt?            @map("requested_reward_budget_minor")
+  currency                   String             @default("INR") @db.Char(3)
+  visibility                 CampaignVisibility @default(PUBLIC)
+  status                     CampaignStatus     @default(DRAFT)
+  /// Status before SUSPENDED, to reinstate (STATE_MACHINES C18).
+  statusBeforeSuspension     CampaignStatus?    @map("status_before_suspension")
+  activeRuleVersionId        String?            @unique @map("active_rule_version_id") @db.Uuid
+  startsAt                   DateTime?          @map("starts_at") @db.Timestamptz(6)
+  endsAt                     DateTime?          @map("ends_at") @db.Timestamptz(6)
+  submissionDeadlineAt       DateTime?          @map("submission_deadline_at") @db.Timestamptz(6)
+  reviewDeadlineAt           DateTime?          @map("review_deadline_at") @db.Timestamptz(6)
+  trackingPeriodDays         Int?               @map("tracking_period_days")
+  settlementIntervalDays     Int?               @map("settlement_interval_days")
+  holdDurationDays           Int?               @map("hold_duration_days")
+  maxCreators                Int?               @map("max_creators")
+  applicationQuestions       String[]           @map("application_questions")
+  submittedForReviewAt       DateTime?          @map("submitted_for_review_at") @db.Timestamptz(6)
+  reviewedById               String?            @map("reviewed_by_id") @db.Uuid
+  reviewedAt                 DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote                 String?            @map("review_note") @db.VarChar(1000)
+  createdById                String             @map("created_by_id") @db.Uuid
+  createdAt                  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                  DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  version                    Int                @default(1)
+
+  organization      Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  brand             OrganizationBrand?     @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  category          CampaignCategory?      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy         User                   @relation("CampaignCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  activeRuleVersion CampaignRuleVersion?   @relation("ActiveRuleVersion", fields: [activeRuleVersionId], references: [id], onDelete: Restrict)
+  ruleVersions      CampaignRuleVersion[]  @relation("CampaignRuleVersions")
+  requirements      CampaignRequirements?
+  platforms         CampaignPlatform[]
+  assets            CampaignAsset[]
+  members           CampaignMember[]
+  applications      CampaignApplication[]
+  invitations       CampaignInvitation[]
+  bookmarks         CampaignBookmark[]
+  sandboxFunding    SandboxFundingRecord[]
+  featured          FeaturedPlacement[]
+
+  @@index([organizationId, status])
+  @@index([status, startsAt])
+  @@map("campaigns")
+}
+
+/// MS §15 step 4 requirements (editable while DRAFT; frozen into rule versions).
+model CampaignRequirements {
+  campaignId               String   @id @map("campaign_id") @db.Uuid
+  minDurationSeconds       Int?     @map("min_duration_seconds")
+  maxDurationSeconds       Int?     @map("max_duration_seconds")
+  contentFormat            String?  @map("content_format") @db.VarChar(200)
+  requiredHashtags         String[] @map("required_hashtags")
+  requiredMentions         String[] @map("required_mentions")
+  disclosureRequirements   String?  @map("disclosure_requirements") @db.VarChar(1000)
+  languages                String[]
+  targetAudience           String?  @map("target_audience") @db.VarChar(500)
+  /// ISO country codes allowed (empty = not restricted).
+  geoCountries             String[] @map("geo_countries")
+  accountEligibility       String?  @map("account_eligibility") @db.VarChar(500)
+  minFollowers             Int?     @map("min_followers")
+  submissionFrequency      String?  @map("submission_frequency") @db.VarChar(200)
+  maxSubmissionsPerCreator Int?     @map("max_submissions_per_creator")
+  contentRights            String?  @map("content_rights") @db.VarChar(1000)
+  prohibitedContent        String?  @map("prohibited_content") @db.VarChar(1000)
+  sourceMaterialNote       String?  @map("source_material_note") @db.VarChar(1000)
+  exampleVideoUrls         String[] @map("example_video_urls")
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@map("campaign_requirements")
+}
+
+model CampaignPlatform {
+  campaignId String   @map("campaign_id") @db.Uuid
+  platform   Platform
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, platform])
+  @@map("campaign_platforms")
+}
+
+/// Immutable frozen rules (MS §15 step 8). UPDATE/DELETE blocked by trigger.
+model CampaignRuleVersion {
+  id            String             @id @default(uuid()) @db.Uuid
+  campaignId    String             @map("campaign_id") @db.Uuid
+  versionNumber Int                @map("version_number")
+  rewardModel   RewardModel        @map("reward_model")
+  contentType   ContentType        @map("content_type")
+  visibility    CampaignVisibility
+  /// Snapshot of reward rules, requirements, schedule, platforms and requested budget.
+  snapshot      Json
+  createdById   String             @map("created_by_id") @db.Uuid
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campaign  Campaign         @relation("CampaignRuleVersions", fields: [campaignId], references: [id], onDelete: Restrict)
+  activeFor Campaign?        @relation("ActiveRuleVersion")
+  members   CampaignMember[]
+
+  @@unique([campaignId, versionNumber])
+  @@map("campaign_rule_versions")
+}
+
+model CampaignAsset {
+  id         String      @id @default(uuid()) @db.Uuid
+  campaignId String      @map("campaign_id") @db.Uuid
+  fileId     String      @map("file_id") @db.Uuid
+  kind       AssetKind
+  access     AssetAccess @default(MEMBERS_ONLY)
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt  DateTime?   @map("deleted_at") @db.Timestamptz(6)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  file     File     @relation(fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@map("campaign_assets")
+}
+
+/// D-022: simulated funding, never money. Insert-only; refused in production by config.
+model SandboxFundingRecord {
+  id                         String   @id @default(uuid()) @db.Uuid
+  campaignId                 String   @map("campaign_id") @db.Uuid
+  simulatedRewardBudgetMinor BigInt   @map("simulated_reward_budget_minor")
+  currency                   String   @default("INR") @db.Char(3)
+  isSimulated                Boolean  @default(true) @map("is_simulated")
+  appEnv                     String   @map("app_env") @db.VarChar(20)
+  createdById                String   @map("created_by_id") @db.Uuid
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@map("sandbox_funding_records")
+}
+
+model CampaignMember {
+  id                    String           @id @default(uuid()) @db.Uuid
+  campaignId            String           @map("campaign_id") @db.Uuid
+  creatorId             String           @map("creator_id") @db.Uuid
+  joinedVia             JoinedVia        @map("joined_via")
+  applicationId         String?          @unique @map("application_id") @db.Uuid
+  invitationId          String?          @map("invitation_id") @db.Uuid
+  acceptedRuleVersionId String?          @map("accepted_rule_version_id") @db.Uuid
+  status                MembershipStatus @default(ACTIVE)
+  /// Snapshot of the MS §17 join checks (incl. platform connection source).
+  joinCheck             Json             @default("{}") @map("join_check")
+  joinedAt              DateTime         @default(now()) @map("joined_at") @db.Timestamptz(6)
+  leftAt                DateTime?        @map("left_at") @db.Timestamptz(6)
+  removedReason         String?          @map("removed_reason") @db.VarChar(500)
+  updatedAt             DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version               Int              @default(1)
+
+  campaign            Campaign             @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  creator             User                 @relation("CampaignMemberships", fields: [creatorId], references: [id], onDelete: Restrict)
+  acceptedRuleVersion CampaignRuleVersion? @relation(fields: [acceptedRuleVersionId], references: [id], onDelete: Restrict)
+  application         CampaignApplication? @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@unique([campaignId, creatorId])
+  @@index([creatorId, status])
+  @@map("campaign_members")
+}
+
+model CampaignApplication {
+  id               String            @id @default(uuid()) @db.Uuid
+  campaignId       String            @map("campaign_id") @db.Uuid
+  creatorId        String            @map("creator_id") @db.Uuid
+  message          String            @db.VarChar(2000)
+  portfolioUrls    String[]          @map("portfolio_urls")
+  relevantPlatform Platform?         @map("relevant_platform")
+  experience       String?           @db.VarChar(1000)
+  answers          Json              @default("[]")
+  status           ApplicationStatus @default(PENDING)
+  decidedById      String?           @map("decided_by_id") @db.Uuid
+  decidedAt        DateTime?         @map("decided_at") @db.Timestamptz(6)
+  declineReason    String?           @map("decline_reason") @db.VarChar(500)
+  expiresAt        DateTime?         @map("expires_at") @db.Timestamptz(6)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int               @default(1)
+
+  campaign   Campaign        @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  creator    User            @relation("CampaignApplications", fields: [creatorId], references: [id], onDelete: Restrict)
+  membership CampaignMember?
+
+  @@index([campaignId, status])
+  @@index([creatorId, status])
+  @@map("campaign_applications")
+}
+
+/// MS §17 private campaigns: expiring links or individually assigned invitations.
+model CampaignInvitation {
+  id          String                   @id @default(uuid()) @db.Uuid
+  campaignId  String                   @map("campaign_id") @db.Uuid
+  type        CampaignInvitationType
+  creatorId   String?                  @map("creator_id") @db.Uuid
+  tokenHash   String                   @unique @map("token_hash") @db.Char(64)
+  maxUses     Int?                     @map("max_uses")
+  useCount    Int                      @default(0) @map("use_count")
+  expiresAt   DateTime                 @map("expires_at") @db.Timestamptz(6)
+  status      CampaignInvitationStatus @default(PENDING)
+  createdById String                   @map("created_by_id") @db.Uuid
+  createdAt   DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@map("campaign_invitations")
+}
+
+model CampaignBookmark {
+  creatorId  String   @map("creator_id") @db.Uuid
+  campaignId String   @map("campaign_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  creator  User     @relation("CampaignBookmarks", fields: [creatorId], references: [id], onDelete: Restrict)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@id([creatorId, campaignId])
+  @@map("campaign_bookmarks")
+}
+
+/// Admin-curated, unpaid featured placement (MS §44; paid placements FEATURE_GATED).
+model FeaturedPlacement {
+  id          String    @id @default(uuid()) @db.Uuid
+  campaignId  String    @map("campaign_id") @db.Uuid
+  sortOrder   Int       @default(0) @map("sort_order")
+  startsAt    DateTime  @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt      DateTime? @map("ends_at") @db.Timestamptz(6)
+  isPaid      Boolean   @default(false) @map("is_paid")
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  removedAt   DateTime? @map("removed_at") @db.Timestamptz(6)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@map("featured_placements")
+}
+
+/// Creator discovery preferences (MS §12 step 4).
+model CreatorPreference {
+  userId       String        @id @map("user_id") @db.Uuid
+  contentTypes ContentType[] @map("content_types")
+  platforms    Platform[]
+  categories   String[]
+  languages    String[]
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("creator_preferences")
+}
+
+/// D-023: simulated platform connection for local/test only. No account name, followers or views.
+model SandboxPlatformConnection {
+  id          String   @id @default(uuid()) @db.Uuid
+  creatorId   String   @map("creator_id") @db.Uuid
+  platform    Platform
+  status      String   @default("simulated_connected") @db.VarChar(30)
+  isSimulated Boolean  @default(true) @map("is_simulated")
+  appEnv      String   @map("app_env") @db.VarChar(20)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  creator User @relation("SandboxConnections", fields: [creatorId], references: [id], onDelete: Restrict)
+
+  @@unique([creatorId, platform])
+  @@map("sandbox_platform_connections")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String    @db.VarChar(60)
+  title     String    @db.VarChar(160)
+  body      String    @db.VarChar(1000)
+  /// Links/ids for the UI; never financial detail (BR-1405).
+  data      Json      @default("{}")
+  dedupeKey String    @map("dedupe_key") @db.VarChar(200)
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation("Notifications", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  userId    String   @map("user_id") @db.Uuid
+  type      String   @db.VarChar(60)
+  inApp     Boolean  @default(true) @map("in_app")
+  email     Boolean  @default(true)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation("NotificationPreferences", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([userId, type])
+  @@map("notification_preferences")
+}
+
+model SupportTicket {
+  id             String         @id @default(uuid()) @db.Uuid
+  requesterId    String         @map("requester_id") @db.Uuid
+  organizationId String?        @map("organization_id") @db.Uuid
+  campaignId     String?        @map("campaign_id") @db.Uuid
+  category       TicketCategory
+  subject        String         @db.VarChar(160)
+  status         TicketStatus   @default(OPEN)
+  assigneeId     String?        @map("assignee_id") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  resolvedAt     DateTime?      @map("resolved_at") @db.Timestamptz(6)
+  version        Int            @default(1)
+
+  requester User             @relation("TicketRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  messages  SupportMessage[]
+
+  @@index([requesterId, createdAt])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+/// Append-only. Internal notes are never returned to the requester.
+model SupportMessage {
+  id               String   @id @default(uuid()) @db.Uuid
+  ticketId         String   @map("ticket_id") @db.Uuid
+  authorId         String   @map("author_id") @db.Uuid
+  body             String   @db.VarChar(5000)
+  isInternal       Boolean  @default(false) @map("is_internal")
+  attachmentFileId String?  @map("attachment_file_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
+}
+
+/// Referral links and attribution only; rewards are FEATURE_GATED (referrals.rewards).
+model ReferralCode {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  code      String   @unique @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User                  @relation("ReferralCodes", fields: [userId], references: [id], onDelete: Restrict)
+  attributions ReferralAttribution[]
+
+  @@map("referral_codes")
+}
+
+model ReferralAttribution {
+  id             String   @id @default(uuid()) @db.Uuid
+  referralCodeId String   @map("referral_code_id") @db.Uuid
+  referredUserId String   @unique @map("referred_user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  referralCode ReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Restrict)
+
+  @@map("referral_attributions")
+}
+
+model SavedCreatorList {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(80)
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  items        SavedCreatorListItem[]
+
+  @@index([organizationId])
+  @@map("saved_creator_lists")
+}
+
+model SavedCreatorListItem {
+  listId    String   @map("list_id") @db.Uuid
+  creatorId String   @map("creator_id") @db.Uuid
+  addedAt   DateTime @default(now()) @map("added_at") @db.Timestamptz(6)
+
+  list SavedCreatorList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([listId, creatorId])
+  @@map("saved_creator_list_items")
+}

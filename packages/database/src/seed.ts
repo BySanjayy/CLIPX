@@ -12,6 +12,26 @@ config({ path: '../../.env', quiet: true });
 
 const FLAGS = Object.entries(FEATURE_FLAGS);
 
+/** MS §10.2 default campaign categories (admin-configurable later, /admin/categories). */
+export const DEFAULT_CATEGORIES = [
+  'Gaming',
+  'Technology',
+  'Podcasts',
+  'Entertainment',
+  'Education',
+  'Fashion',
+  'Beauty',
+  'Fitness',
+  'Finance',
+  'Music',
+  'Sports',
+  'Food',
+  'Lifestyle',
+  'Business',
+  'Movies',
+  'Other',
+];
+
 async function main() {
   if (process.env.APP_ENV === 'production') throw new Error('Seed refuses to run in production.');
   const url = process.env.DATABASE_URL;
@@ -26,13 +46,21 @@ async function main() {
         update: {},
       });
     }
+    for (const [i, name] of DEFAULT_CATEGORIES.entries()) {
+      const slug = name.toLowerCase();
+      await db.campaignCategory.upsert({
+        where: { slug },
+        create: { slug, name, sortOrder: i },
+        update: {},
+      });
+    }
     // D-028: no fee, tax, commission or payout values are seeded. Pricing reads report
     // "unconfigured" until approved values exist.
     // Legacy flag names from Phase 1 (renamed by D-029) are removed if present.
     await db.featureFlag.deleteMany({
       where: { key: { in: ['payments.live', 'payouts.live', 'marketplace.referrals'] } },
     });
-    console.warn('Seed complete: RBAC catalog, feature flags (all OFF).');
+    console.warn('Seed complete: RBAC catalog, feature flags (all OFF), campaign categories.');
   } finally {
     await db.$disconnect();
   }
