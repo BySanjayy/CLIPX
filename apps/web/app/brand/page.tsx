@@ -1,5 +1,5 @@
-import { ComingSoon } from '@/components/coming-soon';
+import { BrandDashboard } from '@/components/brand/dashboard';
 
 export default function BrandHome() {
-  return <ComingSoon title="Brand dashboard" phase={2} />;
+  return <BrandDashboard />;
 }
