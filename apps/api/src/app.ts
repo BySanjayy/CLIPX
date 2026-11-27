@@ -37,10 +37,13 @@ import {
   supportRoutes,
 } from './modules/engagement/routes';
 
-/** Remove one-time tokens from a logged URL (path segment after /invitations/, ?token=). */
+/**
+ * Remove one-time tokens from a logged URL: path segment after /invitations/ (org invites,
+ * MS §34) or /campaign-invitations/ (private campaign links, MS §17), and ?token=.
+ */
 export function scrubTokens(url: string | undefined): string | undefined {
   return url
-    ?.replace(/(\/invitations\/)[^/?#]+/g, '$1[REDACTED]')
+    ?.replace(/(\/(?:campaign-)?invitations\/)[^/?#]+/g, '$1[REDACTED]')
     .replace(/([?&]token=)[^&#]*/g, '$1[REDACTED]');
 }
 

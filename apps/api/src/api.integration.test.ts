@@ -759,6 +759,7 @@ describe('Phase 1 closure: independent-review fixes', () => {
       .set('X-CSRF-Token', csrf)
       .set('Referer', `http://localhost:3000/reset-password?token=${secret}`);
     await agent.get(`/api/v1/auth/csrf?token=${secret}`);
+    await agent.post(`/api/v1/campaign-invitations/${secret}/accept`).set('X-CSRF-Token', csrf);
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.join('\n')).not.toContain(secret);
   });
