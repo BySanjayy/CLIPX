@@ -6,6 +6,7 @@ import type { SessionInfo } from '@clipx/contracts';
 import { Alert, Badge, Button, Card } from '@clipx/ui';
 import { formatIst } from '@clipx/utilities/time-format';
 import { api } from '@/lib/api';
+import { PasswordChangeCard } from './password-change';
 import { useMe } from './use-me';
 
 /** Phase 1 account settings: theme (saved to the account, D-007) and device sessions (MS §11). */
@@ -52,6 +53,7 @@ export function AccountSettings() {
           ))}
         </fieldset>
       </Card>
+      <PasswordChangeCard />
       <Card className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-fg">Signed-in devices</h2>

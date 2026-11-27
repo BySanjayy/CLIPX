@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 import { burnPasswordCheck, hashPassword, signAccessToken, verifyPassword } from '@clipx/auth';
 import type { RegisterRequest } from '@clipx/contracts';
-import type { Tx } from '@clipx/database';
+import { Prisma, type Tx } from '@clipx/database';
 import { newOpaqueToken, sha256Hex } from '@clipx/utilities';
 import type { AppContext } from '../../context';
 import { audit, outbox } from '../../lib/audit';
@@ -63,6 +63,29 @@ export async function register(
     });
     return;
   }
+  try {
+    await createAccount(ctx, req, input, passwordHash);
+  } catch (e) {
+    // Two concurrent sign-ups with one email: the loser gets the same 202 as everyone else
+    // (no 500, no enumeration). The winner's verification email is the only one sent.
+    // Only swallow it when the conflict really was the email (not e.g. an org slug race).
+    if (
+      e instanceof Prisma.PrismaClientKnownRequestError &&
+      e.code === 'P2002' &&
+      (await ctx.db.user.findUnique({ where: { email: input.email }, select: { id: true } }))
+    ) {
+      return;
+    }
+    throw e;
+  }
+}
+
+async function createAccount(
+  ctx: AppContext,
+  req: Request,
+  input: RegisterRequest,
+  passwordHash: string,
+): Promise<void> {
   await ctx.db.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
@@ -123,7 +146,9 @@ async function issueSession(
     data: {
       userId,
       userAgent: req.get('user-agent')?.slice(0, 400) ?? null,
-      ipAddress: req.ip ?? null,
+      // req.ip can come from X-Forwarded-For; cap it to the column size so a long header
+      // cannot turn login into a 500 (trust-proxy topology itself: see PHASE2_READINESS G-01).
+      ipAddress: req.ip?.slice(0, 64) ?? null,
       expiresAt: new Date(Date.now() + ctx.env.REFRESH_TOKEN_TTL_SECONDS * 1000),
     },
   });
@@ -162,15 +187,19 @@ export async function login(
   }
   const valid = await verifyPassword(user.passwordHash, password);
   if (!valid) {
-    const failed = user.failedLoginCount + 1;
     await ctx.db.$transaction(async (tx) => {
-      await tx.user.update({
+      // Atomic increment: parallel wrong guesses cannot all read the same old count.
+      const { failedLoginCount: failed } = await tx.user.update({
         where: { id: user.id },
-        data:
-          failed >= MAX_FAILED_LOGINS
-            ? { failedLoginCount: 0, lockedUntil: new Date(now.getTime() + LOCKOUT_MS) }
-            : { failedLoginCount: failed },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
       });
+      if (failed >= MAX_FAILED_LOGINS) {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { failedLoginCount: 0, lockedUntil: new Date(now.getTime() + LOCKOUT_MS) },
+        });
+      }
       await audit(tx, req, {
         action: failed >= MAX_FAILED_LOGINS ? 'auth.locked_out' : 'auth.login_failed',
         entityType: 'user',
@@ -347,7 +376,7 @@ export async function forgotPassword(ctx: AppContext, req: Request, email: strin
         userId: user.id,
         tokenHash: sha256Hex(token),
         expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
-        requestedIp: req.ip ?? null,
+        requestedIp: req.ip?.slice(0, 64) ?? null,
       },
     });
     await outbox(tx, 'email.password_reset_requested', 'user', user.id, {
@@ -381,6 +410,12 @@ export async function resetPassword(
       data: { consumedAt: new Date() },
     });
     if (claimed.count === 0) throw new AppError('INVALID_TOKEN');
+    // Any other outstanding reset links for this user die too (an older link must not
+    // let someone take the account back after the owner reset it).
+    await tx.passwordResetToken.updateMany({
+      where: { userId: row.userId, consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
     await tx.user.update({
       where: { id: row.userId },
       data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
@@ -400,6 +435,20 @@ export async function resetPassword(
   });
 }
 
+/** Resolve the session behind a refresh cookie (live session only). Used by logout. */
+export async function sessionFromRefreshToken(
+  ctx: AppContext,
+  presented: string | undefined,
+): Promise<{ userId: string; sessionId: string } | null> {
+  if (!presented || presented.length > 200) return null;
+  const row = await ctx.db.refreshToken.findUnique({
+    where: { tokenHash: sha256Hex(presented) },
+    include: { session: true },
+  });
+  if (!row || row.session.revokedAt || row.session.expiresAt <= new Date()) return null;
+  return { userId: row.session.userId, sessionId: row.sessionId };
+}
+
 export async function changePassword(
   ctx: AppContext,
   req: Request,
@@ -415,6 +464,10 @@ export async function changePassword(
   const passwordHash = await hashPassword(next);
   await ctx.db.$transaction(async (tx) => {
     await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+    await tx.passwordResetToken.updateMany({
+      where: { userId, consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
     await tx.authSession.updateMany({
       where: { userId, revokedAt: null, id: { not: sessionId } },
       data: { revokedAt: new Date(), revokedReason: 'password_change' },

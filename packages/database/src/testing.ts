@@ -66,7 +66,13 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     url,
     stop: async () => {
       await pg.stop();
-      rmSync(dir, { recursive: true, force: true });
+      // Windows can briefly keep the data files busy after stop; cleanup is best-effort so a
+      // temp-dir EBUSY never fails a green test run (the OS temp dir is cleaned eventually).
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (e) {
+        console.warn(`test database cleanup skipped for ${dir}: ${(e as Error).message}`);
+      }
     },
   };
 }

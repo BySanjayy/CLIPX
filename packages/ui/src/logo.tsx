@@ -27,7 +27,7 @@ export function Logo({
         aria-hidden={variant === 'wordmark' || undefined}
       >
         <rect width="32" height="32" rx="8" fill="var(--primary)" />
-        <path d="M12 9.5v13l10-6.5-10-6.5Z" fill="#fff" />
+        <path d="M12 9.5v13l10-6.5-10-6.5Z" fill="var(--on-primary)" />
         <circle cx="24.5" cy="8" r="3" fill="var(--reward-gold)" />
       </svg>
       {variant === 'wordmark' && <span className="text-lg leading-none">{label}</span>}

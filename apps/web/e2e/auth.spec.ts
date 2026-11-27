@@ -61,7 +61,9 @@ test('creator signs up, verifies email, lands in the dark creator shell, and log
   await expect(page.locator('[data-theme="dark"]').first()).toBeVisible();
   await expect(page.getByText('This device')).toBeVisible();
 
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
   expect(
     results.violations
       .filter((v) => v.impact === 'serious' || v.impact === 'critical')

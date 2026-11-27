@@ -33,4 +33,24 @@ describe('loadServerEnv', () => {
       corsOrigins(loadServerEnv({ ...base, CORS_ORIGINS: 'http://a.test, http://b.test' })),
     ).toEqual(['http://a.test', 'http://b.test']);
   });
+  it('refuses a production build that does not name its environment', () => {
+    expect(() => loadServerEnv({ ...base, NODE_ENV: 'production' })).toThrow(/APP_ENV/);
+  });
+  it('hardens staging like production', () => {
+    expect(() => loadServerEnv({ ...base, APP_ENV: 'staging' })).toThrow(/COOKIE_SECURE/);
+    expect(() =>
+      loadServerEnv({
+        ...base,
+        APP_ENV: 'staging',
+        COOKIE_SECURE: 'true',
+        EMAIL_TRANSPORT: 'console',
+      }),
+    ).toThrow(/EMAIL_TRANSPORT/);
+  });
+  it('treats empty env values as unset (CORS falls back to WEB_ORIGIN)', () => {
+    const env = loadServerEnv({ ...base, CORS_ORIGINS: '', REDIS_URL: '', COOKIE_DOMAIN: '' });
+    expect(corsOrigins(env)).toEqual(['http://localhost:3000']);
+    expect(env.REDIS_URL).toBeUndefined();
+    expect(env.COOKIE_DOMAIN).toBeUndefined();
+  });
 });

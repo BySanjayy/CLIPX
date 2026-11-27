@@ -42,7 +42,14 @@ describe('outbox relay', () => {
     expect(await relayOnce(db, t, opts)).toEqual({ done: 1, failed: 0 });
     expect(t.sent[0]).toMatchObject({ to: 'a@example.com' });
     expect(t.sent[0]!.text).toContain('/verify-email?token=tok_abc');
-    expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe('done');
+    const after = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
+    expect(after.status).toBe('done');
+    // The plaintext one-time token is erased once the email is sent.
+    expect(after.payload).toEqual({
+      email: 'a@example.com',
+      displayName: 'Asha',
+      tokenRedacted: true,
+    });
     expect(await relayOnce(db, t, opts)).toEqual({ done: 0, failed: 0 });
     expect(t.sent).toHaveLength(1);
   });
@@ -64,12 +71,14 @@ describe('outbox relay', () => {
     await relayOnce(db, broken, opts);
     let row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
     expect(row).toMatchObject({ status: 'pending', attempts: 1, lastError: 'SMTP down' });
+    expect(row.payload).toMatchObject({ token: 'secret-token' }); // kept while a retry is pending
     expect(row.availableAt.getTime()).toBeGreaterThan(Date.now() + 20_000);
     await db.outboxEvent.update({ where: { id: ev.id }, data: { availableAt: new Date() } });
     await relayOnce(db, broken, opts);
     row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
     expect(row.status).toBe('failed');
     expect(row.lastError).not.toContain('secret-token');
+    expect(JSON.stringify(row.payload)).not.toContain('secret-token'); // erased on terminal failure
   });
 
   it('leaves topics it does not own untouched', async () => {
@@ -96,6 +105,49 @@ describe('outbox relay', () => {
     });
     await relayOnce(db, memory(), opts);
     expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe('done');
+  });
+});
+
+describe('outbox relay lease safety', () => {
+  it('fails (and redacts) a row that exhausted its attempts instead of retrying forever', async () => {
+    const ev = await db.outboxEvent.create({
+      data: {
+        topic: 'email.verification_requested',
+        aggregateType: 'user',
+        aggregateId: 'u3',
+        payload: { email: 'd@example.com', token: 'crash-token' },
+        status: 'processing',
+        attempts: opts.maxAttempts,
+        lockedAt: new Date(Date.now() - 10 * 60_000),
+        lockedBy: 'crashed',
+      },
+    });
+    const t = memory();
+    await relayOnce(db, t, opts);
+    const row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
+    expect(row.status).toBe('failed');
+    expect(JSON.stringify(row.payload)).not.toContain('crash-token');
+    expect(t.sent).toHaveLength(0);
+  });
+
+  it('does not overwrite a row another worker reclaimed while we were sending', async () => {
+    const ev = await db.outboxEvent.create({
+      data: {
+        topic: 'email.password_changed_notice',
+        aggregateType: 'user',
+        aggregateId: 'u4',
+        payload: { email: 'e@example.com' },
+      },
+    });
+    const slow: EmailTransport = {
+      send: async () => {
+        // Simulate lease expiry + reclaim by another worker during a slow SMTP call.
+        await db.outboxEvent.update({ where: { id: ev.id }, data: { lockedBy: 'worker-b' } });
+      },
+    };
+    expect(await relayOnce(db, slow, opts)).toEqual({ done: 1, failed: 0 });
+    const row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
+    expect(row).toMatchObject({ status: 'processing', lockedBy: 'worker-b' });
   });
 });
 

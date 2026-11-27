@@ -24,7 +24,7 @@ export async function audit(tx: Tx, req: Request | null, input: AuditInput): Pro
       actorUserId: input.actorUserId ?? req?.auth?.userId ?? null,
       actorType: input.actorType ?? (input.actorUserId || req?.auth ? 'user' : 'system'),
       requestId: req?.requestId ?? null,
-      ipAddress: req?.ip ?? null,
+      ipAddress: req?.ip?.slice(0, 64) ?? null,
       userAgent: req?.get('user-agent')?.slice(0, 400) ?? null,
       ...(input.before !== undefined ? { before: input.before } : {}),
       ...(input.after !== undefined ? { after: input.after } : {}),

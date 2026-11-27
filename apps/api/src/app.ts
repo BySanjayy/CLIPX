@@ -12,10 +12,19 @@ import { authRoutes } from './modules/auth/routes';
 import { meRoutes } from './modules/me/routes';
 import { invitationRoutes, organizationRoutes } from './modules/organizations/routes';
 
+/** Remove one-time tokens from a logged URL (path segment after /invitations/, ?token=). */
+export function scrubTokens(url: string | undefined): string | undefined {
+  return url
+    ?.replace(/(\/invitations\/)[^/?#]+/g, '$1[REDACTED]')
+    .replace(/([?&]token=)[^&#]*/g, '$1[REDACTED]');
+}
+
 export function createApp(ctx: AppContext) {
   const app = express();
   app.disable('x-powered-by');
-  // Behind exactly one proxy (Next.js rewrite locally, load balancer in prod) so req.ip is the client.
+  // Hop-count trust of X-Forwarded-For. KNOWN GAP (PHASE2_READINESS G-01): the Next.js rewrite
+  // forwards client XFF unchanged and adds none, so req.ip is spoofable and, without XFF, all
+  // proxied users share the proxy address. Topology decision needed before production.
   app.set('trust proxy', 1);
 
   app.use(requestId);
@@ -30,8 +39,15 @@ export function createApp(ctx: AppContext) {
           'req.headers.authorization',
           'req.headers["x-csrf-token"]',
           'res.headers["set-cookie"]',
+          // Token-bearing pages (reset, verify, invite) leak their URL via Referer.
+          'req.headers.referer',
+          'req.query.token',
         ],
         censor: '[REDACTED]',
+      },
+      // Invitation tokens travel in the path (MS §34 POST /invitations/:token/accept).
+      serializers: {
+        req: (req: { url?: string }) => ({ ...req, url: scrubTokens(req.url) }),
       },
       autoLogging: { ignore: (req) => req.url?.startsWith('/api/v1/health') ?? false },
     }),

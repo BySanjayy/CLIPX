@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  updateOrganizationSchema,
   ERROR_CODES,
   ERROR_STATUS,
   moneyStringSchema,
@@ -63,5 +64,19 @@ describe('RBAC catalog (MS §11 examples)', () => {
   it('every org-type role list uses known roles', () => {
     for (const roles of Object.values(ORG_ROLES_BY_TYPE))
       for (const r of roles) expect(ORG_ROLES).toContain(r);
+  });
+});
+
+describe('organization website URL', () => {
+  it('accepts http(s) and rejects script/data URLs', () => {
+    expect(
+      updateOrganizationSchema.safeParse({ websiteUrl: 'https://masala.example' }).success,
+    ).toBe(true);
+    expect(updateOrganizationSchema.safeParse({ websiteUrl: 'javascript:alert(1)' }).success).toBe(
+      false,
+    );
+    expect(updateOrganizationSchema.safeParse({ websiteUrl: 'data:text/html,x' }).success).toBe(
+      false,
+    );
   });
 });

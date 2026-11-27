@@ -12,6 +12,7 @@ const PAGES = [
   '/login',
   '/register',
   '/register/creator',
+  '/register/brand',
 ];
 
 for (const width of VIEWPORTS) {
@@ -39,12 +40,12 @@ test('mobile navigation opens and closes', async ({ page }) => {
 });
 
 for (const path of ['/', '/creators', '/pricing', '/login', '/register/creator', '/legal/terms']) {
-  test(`no serious accessibility violations on ${path}`, async ({ page }) => {
+  test(`no serious WCAG 2.2 AA (automated) violations on ${path}`, async ({ page }) => {
     // Reduced motion: audit final colours, not mid-animation frames (entrance fades lower contrast).
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(path);
     const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']) // MS §7: WCAG 2.2 AA
       .analyze();
     const serious = results.violations.filter(
       (v) => v.impact === 'serious' || v.impact === 'critical',

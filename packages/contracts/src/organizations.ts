@@ -12,7 +12,11 @@ export const createOrganizationSchema = z
 export const updateOrganizationSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
-    websiteUrl: z.url().max(300).nullable(),
+    // http(s) only: a javascript: or data: URL rendered as a link would be stored XSS.
+    websiteUrl: z
+      .url({ protocol: /^https?$/ })
+      .max(300)
+      .nullable(),
   })
   .partial()
   .strict();

@@ -35,7 +35,14 @@ const config: NextConfig = {
     return [{ source: '/api/v1/:path*', destination: `${API}/api/v1/:path*` }];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    // Pages that carry one-time tokens in the URL never send it on as a Referer.
+    const noReferrer = [{ key: 'Referrer-Policy', value: 'no-referrer' }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      { source: '/reset-password', headers: noReferrer },
+      { source: '/verify-email', headers: noReferrer },
+      { source: '/invite/:token*', headers: noReferrer },
+    ];
   },
 };
 

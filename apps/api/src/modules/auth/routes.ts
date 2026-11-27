@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
 import {
   emailRequestSchema,
   loginRequestSchema,
@@ -57,21 +58,29 @@ export function authRoutes(ctx: AppContext): Router {
     }
   });
 
-  r.post('/logout', requireAuth, async (req, res) => {
-    await auth.revokeSessions(
-      ctx,
-      req,
-      req.auth!.userId,
-      { sessionId: req.auth!.sessionId },
-      'logout',
-    );
+  /**
+   * Who is logging out: the access token if still valid, otherwise the refresh cookie
+   * (its path covers /api/v1/auth). Without this fallback, logging out after the 15-minute
+   * access cookie expired left the 30-day session alive on shared computers.
+   */
+  const caller = async (req: Request) =>
+    req.auth
+      ? { userId: req.auth.userId, sessionId: req.auth.sessionId }
+      : auth.sessionFromRefreshToken(ctx, req.cookies?.[REFRESH_COOKIE] as string | undefined);
+
+  r.post('/logout', async (req, res) => {
+    const who = await caller(req);
+    if (who)
+      await auth.revokeSessions(ctx, req, who.userId, { sessionId: who.sessionId }, 'logout');
     clearAuthCookies(res, ctx.env);
-    res.status(204).end();
+    res.status(204).end(); // idempotent: logging out twice is not an error
   });
 
-  r.post('/logout-all', requireAuth, async (req, res) => {
-    await auth.revokeSessions(ctx, req, req.auth!.userId, {}, 'logout_all');
+  r.post('/logout-all', async (req, res) => {
+    const who = await caller(req);
     clearAuthCookies(res, ctx.env);
+    if (!who) throw new AppError('AUTH_REQUIRED');
+    await auth.revokeSessions(ctx, req, who.userId, {}, 'logout_all');
     res.status(204).end();
   });
 
@@ -137,11 +146,14 @@ export function authRoutes(ctx: AppContext): Router {
   });
 
   r.delete('/sessions/:sessionId', requireAuth, async (req, res) => {
+    const sessionId = String(req.params.sessionId);
+    // A malformed id cannot match any session: answer 404 like any other miss (never a DB error/500).
+    if (!z.uuid().safeParse(sessionId).success) throw new AppError('NOT_FOUND');
     const count = await auth.revokeSessions(
       ctx,
       req,
       req.auth!.userId,
-      { sessionId: String(req.params.sessionId) },
+      { sessionId },
       'user_revoked',
     );
     // Same 404 whether the session is someone else's or does not exist (no IDOR leak).

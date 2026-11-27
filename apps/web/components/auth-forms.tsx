@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useForm, type FieldValues, type Path, type UseFormSetError } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -16,6 +16,7 @@ import {
 } from '@clipx/contracts';
 import { Alert, Button, Field, Input } from '@clipx/ui';
 import { api, ApiError } from '@/lib/api';
+import { safeNext } from '@/lib/safe-next';
 
 function useServerErrors<T extends FieldValues>(setError: UseFormSetError<T>) {
   const [formError, setFormError] = useState<string | null>(null);
@@ -26,13 +27,6 @@ function useServerErrors<T extends FieldValues>(setError: UseFormSetError<T>) {
     } else setFormError('Something went wrong. Please try again.');
   };
   return { formError, setFormError, handle };
-}
-
-/** Only allow same-site relative redirects after login (no open redirects, MS §45). */
-function safeNext(next: string | null): string | null {
-  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
-    ? next
-    : null;
 }
 
 export function LoginForm() {
@@ -51,7 +45,8 @@ export function LoginForm() {
       const me = await api<MeResponse>('/me');
       qc.setQueryData(['me'], me);
       router.replace(
-        safeNext(params.get('next')) ?? (me.activeOrganizationId ? '/brand' : '/creator'),
+        safeNext(params.get('next'), window.location.origin) ??
+          (me.activeOrganizationId ? '/brand' : '/creator'),
       );
     } catch (e) {
       handle(e);
@@ -318,6 +313,7 @@ export function TokenAction({
 }) {
   const params = useSearchParams();
   const token = given ?? params.get('token') ?? '';
+  const here = usePathname();
   const [state, setState] = useState<'working' | 'ok' | 'error' | 'login'>('working');
   const [message, setMessage] = useState(failure);
   const ran = useRef(false);
@@ -339,11 +335,14 @@ export function TokenAction({
       {state === 'ok' && <Alert tone="success">{success}</Alert>}
       {state === 'error' && <Alert tone="danger">{message}</Alert>}
       {state === 'login' && (
-        <Alert tone="info">Log in with the invited email address, then open the link again.</Alert>
+        <Alert tone="info">Log in with the invited email address to accept this invitation.</Alert>
       )}
       {state !== 'working' && (
-        <Button asChild variant="secondary">
-          <Link href="/login">Go to log in</Link>
+        <Button asChild variant={state === 'login' ? 'primary' : 'secondary'}>
+          {/* After login, return here so the token is confirmed automatically. */}
+          <Link href={state === 'login' ? `/login?next=${encodeURIComponent(here)}` : '/login'}>
+            {state === 'login' ? 'Log in to continue' : 'Go to log in'}
+          </Link>
         </Button>
       )}
     </div>

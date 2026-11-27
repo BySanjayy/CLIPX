@@ -34,7 +34,11 @@ export function organizationRoutes(ctx: AppContext): Router {
   });
 
   r.get('/', async (req, res) => {
-    const { limit, cursor } = parse(pageQuerySchema, req.query);
+    // Cursor is a membership id; reject non-UUIDs as 400 instead of letting Prisma fail with 500.
+    const { limit, cursor } = parse(
+      pageQuerySchema.extend({ cursor: z.uuid().optional() }),
+      req.query,
+    );
     const rows = await ctx.db.organizationMember.findMany({
       where: { userId: req.auth!.userId },
       include: { organization: true, role: true },
@@ -63,7 +67,7 @@ export function organizationRoutes(ctx: AppContext): Router {
     const { id } = parse(idParam, req.params);
     const input = parse(updateOrganizationSchema, req.body);
     const ifMatch = Number(req.get('if-match')?.replace(/"/g, ''));
-    if (!Number.isInteger(ifMatch) || ifMatch < 1) {
+    if (!Number.isInteger(ifMatch) || ifMatch < 1 || ifMatch > 2_147_483_647) {
       throw new AppError(
         'VALIDATION_FAILED',
         'If-Match header with the current version is required.',
@@ -125,6 +129,7 @@ export function organizationRoutes(ctx: AppContext): Router {
       status: 201,
       body: await orgs.inviteMember(ctx, tx, req, id, input.email, input.role),
     }));
+    if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
     send(req, res, result.status, result.body);
   });
 

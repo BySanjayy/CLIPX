@@ -26,7 +26,9 @@ async function csrfToken(): Promise<string> {
   if (existing) return decodeURIComponent(existing);
   const res = await fetch('/api/v1/auth/csrf', { credentials: 'same-origin' });
   const body = (await res.json()) as SuccessEnvelope<{ csrfToken: string }>;
-  return body.data.csrfToken;
+  // If a parallel response minted the cookie last, the cookie is what the API compares.
+  const minted = readCookie('clipx_csrf');
+  return minted ? decodeURIComponent(minted) : body.data.csrfToken;
 }
 
 let refreshing: Promise<boolean> | null = null;

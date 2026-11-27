@@ -114,7 +114,7 @@ export function AppShell({ area, children }: { area: Area; children: React.React
           >
             {open ? <X className="size-5" /> : <Menu className="size-5" />}
           </Button>
-          <Link href={`/${area}`} aria-label="Workspace home">
+          <Link href={`/${area}`} aria-label="CLIPX workspace home">
             <Logo />
           </Link>
         </div>

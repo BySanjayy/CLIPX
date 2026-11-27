@@ -146,7 +146,12 @@ function assertCanAssign(actorRole: OrgRole, targetRole: OrgRole) {
   }
 }
 
+/**
+ * Count owners while holding a row lock on the organization, so two concurrent
+ * demote/remove requests cannot both see "2 owners" and leave zero (READ COMMITTED race).
+ */
 async function ownerCount(tx: Tx, organizationId: string) {
+  await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${organizationId}::uuid FOR UPDATE`;
   return tx.organizationMember.count({
     where: { organizationId, role: { key: { in: [...OWNER_ROLES] } } },
   });

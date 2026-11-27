@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
+/** `FOO=` in an env file is an empty string; treat it as unset so defaults apply. */
+const optionalString = z.preprocess((v) => (v === '' ? undefined : v), z.string().optional());
 
 /**
  * Server environment schema. Parsed once at process start; the process refuses
@@ -17,11 +19,11 @@ export const serverEnvSchema = z
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     WEB_ORIGIN: z.url().default('http://localhost:3000'),
     /** Comma-separated CORS allowlist; defaults to WEB_ORIGIN. */
-    CORS_ORIGINS: z.string().optional(),
+    CORS_ORIGINS: optionalString,
     PUBLIC_API_URL: z.url().default('http://localhost:4000'),
 
     DATABASE_URL: z.string().min(1),
-    REDIS_URL: z.string().optional(),
+    REDIS_URL: optionalString,
 
     /** HS256 secret for short-lived access tokens. Min 32 chars. */
     JWT_ACCESS_SECRET: z.string().min(32),
@@ -32,28 +34,37 @@ export const serverEnvSchema = z
       .min(3600)
       .default(60 * 60 * 24 * 30),
     COOKIE_SECURE: bool.default(false),
-    COOKIE_DOMAIN: z.string().optional(),
+    COOKIE_DOMAIN: optionalString,
 
     EMAIL_TRANSPORT: z.enum(['console', 'smtp']).default('console'),
-    SMTP_URL: z.string().optional(),
+    SMTP_URL: optionalString,
     EMAIL_FROM: z.string().default('CLIPX <no-reply@clipx.local>'),
 
     /** Real money must stay off until legal/provider approvals are recorded (D-013). */
     REAL_MONEY_ENABLED: bool.default(false),
   })
   .superRefine((env, ctx) => {
-    if (env.APP_ENV === 'production') {
+    // A production build must say which deployed environment it is; the 'local'
+    // default would otherwise silently skip all hardening below.
+    if (env.NODE_ENV === 'production' && (env.APP_ENV === 'local' || env.APP_ENV === 'test')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['APP_ENV'],
+        message: 'must be dev, staging or production when NODE_ENV=production',
+      });
+    }
+    if (env.APP_ENV === 'production' || env.APP_ENV === 'staging') {
       if (!env.COOKIE_SECURE)
         ctx.addIssue({
           code: 'custom',
           path: ['COOKIE_SECURE'],
-          message: 'must be true in production',
+          message: `must be true in ${env.APP_ENV}`,
         });
       if (env.EMAIL_TRANSPORT === 'console')
         ctx.addIssue({
           code: 'custom',
           path: ['EMAIL_TRANSPORT'],
-          message: 'console transport not allowed in production',
+          message: `console transport not allowed in ${env.APP_ENV}`,
         });
     }
     if (env.EMAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {

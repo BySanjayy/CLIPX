@@ -9,12 +9,13 @@ import { createApp } from './app';
 let tdb: TestDatabase;
 let db: PrismaClient;
 let app: ReturnType<typeof createApp>;
+let env: ReturnType<typeof loadServerEnv>;
 
 beforeAll(async () => {
   tdb = await startTestDatabase();
   db = createPrismaClient(tdb.url);
   await syncRbacCatalog(db);
-  const env = loadServerEnv({
+  env = loadServerEnv({
     NODE_ENV: 'test',
     APP_ENV: 'test',
     DATABASE_URL: tdb.url,
@@ -457,6 +458,295 @@ describe('organizations, tenant isolation and RBAC', () => {
         'organization.updated',
       ]),
     );
+  });
+
+  it('changes a member role and removes a member; non-owners cannot grant owner', async () => {
+    const members = await owner.get(`/api/v1/organizations/${orgId}/members`).expect(200);
+    const analystRow = members.body.data.find(
+      (m: { email: string }) => m.email === 'analyst@example.com',
+    );
+    const promoted = await owner
+      .patch(`/api/v1/organizations/${orgId}/members/${analystRow.id}`, { role: 'brand_admin' })
+      .expect(200);
+    expect(promoted.body.data.role).toBe('brand_admin');
+
+    // The new admin may manage members but may not create another owner.
+    const admin = await client();
+    await admin
+      .post('/api/v1/auth/login', { email: 'analyst@example.com', password: PASSWORD })
+      .expect(200);
+    const grant = await admin
+      .patch(`/api/v1/organizations/${orgId}/members/${analystRow.id}`, { role: 'brand_owner' })
+      .expect(403);
+    expect(grant.body.error.code).toBe('PERMISSION_DENIED');
+    // Agency-only roles are rejected for a brand organization.
+    await owner
+      .patch(`/api/v1/organizations/${orgId}/members/${analystRow.id}`, { role: 'agency_owner' })
+      .expect(400);
+
+    await owner.del(`/api/v1/organizations/${orgId}/members/${analystRow.id}`).expect(204);
+    await admin.get(`/api/v1/organizations/${orgId}`).expect(404);
+    const actions = (await db.auditLog.findMany({ where: { organizationId: orgId } })).map(
+      (a) => a.action,
+    );
+    expect(actions).toEqual(
+      expect.arrayContaining(['organization.member_role_changed', 'organization.member_removed']),
+    );
+  });
+});
+
+describe('Phase 1 closure checks', () => {
+  // Fresh app instance = fresh in-memory rate-limit counters (earlier blocks used up the
+  // per-IP register/verify budgets; that itself is a recorded finding, see PHASE2_READINESS.md).
+  beforeAll(() => {
+    app = createApp({ env, db, logger: pino({ level: 'silent' }) });
+  });
+
+  it('answers 4xx, not 500, for malformed ids and cursors', async () => {
+    const c = await registerVerifiedUser('malformed@example.com');
+    const del = await c.del('/api/v1/auth/sessions/not-a-uuid').expect(404);
+    expect(del.body.error.code).toBe('NOT_FOUND');
+    const page = await c.get('/api/v1/organizations?cursor=garbage').expect(400);
+    expect(page.body.error.code).toBe('VALIDATION_FAILED');
+    await c.get('/api/v1/organizations/not-a-uuid').expect(400);
+  });
+
+  it('logout-all revokes every session of the user', async () => {
+    const a = await registerVerifiedUser('logout-all@example.com');
+    const b = await client();
+    await b
+      .post('/api/v1/auth/login', { email: 'logout-all@example.com', password: PASSWORD })
+      .expect(200);
+    await a.post('/api/v1/auth/logout-all').expect(204);
+    await a.get('/api/v1/me').expect(401);
+    await b.get('/api/v1/me').expect(401);
+    const user = await db.user.findUniqueOrThrow({ where: { email: 'logout-all@example.com' } });
+    expect(await db.authSession.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
+  });
+
+  it('password change needs the current password and signs out other devices only', async () => {
+    const a = await registerVerifiedUser('change@example.com');
+    const other = await client();
+    await other
+      .post('/api/v1/auth/login', { email: 'change@example.com', password: PASSWORD })
+      .expect(200);
+    const wrong = await a
+      .post('/api/v1/auth/password/change', {
+        currentPassword: 'not my password',
+        newPassword: 'a different long password',
+      })
+      .expect(401);
+    expect(wrong.body.error.code).toBe('INVALID_CREDENTIALS');
+    await a
+      .post('/api/v1/auth/password/change', {
+        currentPassword: PASSWORD,
+        newPassword: 'a different long password',
+      })
+      .expect(200);
+    await a.get('/api/v1/me').expect(200); // this device stays signed in
+    await other.get('/api/v1/me').expect(401); // other devices are signed out
+    const fresh = await client();
+    await fresh
+      .post('/api/v1/auth/login', { email: 'change@example.com', password: PASSWORD })
+      .expect(401);
+    await fresh
+      .post('/api/v1/auth/login', {
+        email: 'change@example.com',
+        password: 'a different long password',
+      })
+      .expect(200);
+  });
+
+  it('blocks suspended accounts on existing sessions, login and refresh', async () => {
+    const c = await registerVerifiedUser('suspended@example.com');
+    await db.user.update({
+      where: { email: 'suspended@example.com' },
+      data: { status: 'suspended' },
+    });
+    const me = await c.get('/api/v1/me').expect(403);
+    expect(me.body.error.code).toBe('ACCOUNT_SUSPENDED');
+    const refresh = await c.post('/api/v1/auth/refresh').expect(403);
+    expect(refresh.body.error.code).toBe('ACCOUNT_SUSPENDED');
+    const login = await (
+      await client()
+    )
+      .post('/api/v1/auth/login', { email: 'suspended@example.com', password: PASSWORD })
+      .expect(403);
+    expect(login.body.error.code).toBe('ACCOUNT_SUSPENDED');
+  });
+
+  it('rate-limits password reset requests per IP and email (429 envelope)', async () => {
+    const c = await client();
+    const email = 'ratelimit@example.com';
+    for (let i = 0; i < 5; i++) await c.post('/api/v1/auth/password/forgot', { email }).expect(202);
+    const limited = await c.post('/api/v1/auth/password/forgot', { email }).expect(429);
+    expect(limited.body).toMatchObject({ success: false, error: { code: 'RATE_LIMITED' } });
+    expect(limited.headers['ratelimit-policy'] ?? limited.headers['ratelimit']).toBeDefined();
+    // A different email from the same IP has its own budget.
+    await c
+      .post('/api/v1/auth/password/forgot', { email: 'other-ratelimit@example.com' })
+      .expect(202);
+  });
+});
+
+describe('Phase 1 closure: independent-review fixes', () => {
+  beforeAll(() => {
+    app = createApp({ env, db, logger: pino({ level: 'silent' }) });
+  });
+
+  /** Log in and return the raw cookie pairs, so a test can drop the access cookie. */
+  async function loginCookies(email: string) {
+    const c = await client();
+    const res = await c.post('/api/v1/auth/login', { email, password: PASSWORD }).expect(200);
+    const set = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+    const pick = (name: string) => set.find((s) => s.startsWith(`${name}=`))!.split(';')[0]!;
+    const csrf = (await c.get('/api/v1/auth/csrf')).body.data.csrfToken as string;
+    return { rt: pick('clipx_rt'), csrf, sessionId: res.body.data.sessionId as string };
+  }
+
+  it('logout still revokes the session after the access cookie expired', async () => {
+    await registerVerifiedUser('late-logout@example.com');
+    const { rt, csrf, sessionId } = await loginCookies('late-logout@example.com');
+    // Browser state 15+ minutes later: clipx_at gone, clipx_rt and clipx_csrf remain.
+    await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', [rt, `clipx_csrf=${csrf}`])
+      .set('X-CSRF-Token', csrf)
+      .expect(204);
+    const s = await db.authSession.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(s.revokedReason).toBe('logout');
+    // The refresh cookie can no longer resurrect the session.
+    await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', [rt, `clipx_csrf=${csrf}`])
+      .set('X-CSRF-Token', csrf)
+      .expect(401);
+  });
+
+  it('logout-all works from the refresh cookie alone; without any session it is 401', async () => {
+    await registerVerifiedUser('late-logout-all@example.com');
+    const a = await loginCookies('late-logout-all@example.com');
+    const b = await loginCookies('late-logout-all@example.com');
+    await request(app)
+      .post('/api/v1/auth/logout-all')
+      .set('Cookie', [a.rt, `clipx_csrf=${a.csrf}`])
+      .set('X-CSRF-Token', a.csrf)
+      .expect(204);
+    expect(
+      (await db.authSession.findUniqueOrThrow({ where: { id: b.sessionId } })).revokedReason,
+    ).toBe('logout_all');
+    const anon = await client();
+    await anon.post('/api/v1/auth/logout-all').expect(401);
+    await anon.post('/api/v1/auth/logout').expect(204); // idempotent
+  });
+
+  it('a long X-Forwarded-For value does not break login (was a 500)', async () => {
+    await registerVerifiedUser('long-xff@example.com');
+    const c = await client();
+    await c.agent
+      .post('/api/v1/auth/login')
+      .set('X-CSRF-Token', (await c.get('/api/v1/auth/csrf')).body.data.csrfToken)
+      .set('X-Forwarded-For', 'a'.repeat(200))
+      .send({ email: 'long-xff@example.com', password: PASSWORD })
+      .expect(200);
+  });
+
+  it('whitespace variants of one email share one reset rate-limit budget', async () => {
+    const c = await client();
+    const variants = [
+      'trim@example.com',
+      ' trim@example.com',
+      'trim@example.com ',
+      '  trim@example.com',
+      'TRIM@example.com',
+    ];
+    for (const email of variants)
+      await c.post('/api/v1/auth/password/forgot', { email }).expect(202);
+    await c.post('/api/v1/auth/password/forgot', { email: '\ttrim@example.com' }).expect(429);
+  });
+
+  it('two owners demoting each other concurrently cannot leave the org ownerless', async () => {
+    const a = await registerVerifiedUser('race-a@example.com', {
+      intent: 'brand',
+      organizationName: 'Race Org',
+    });
+    await registerVerifiedUser('race-b@example.com');
+    const orgId = (await a.get('/api/v1/organizations')).body.data[0].id as string;
+    await a
+      .post(
+        `/api/v1/organizations/${orgId}/invitations`,
+        { email: 'race-b@example.com', role: 'brand_owner' },
+        { 'Idempotency-Key': 'race-invite-1' },
+      )
+      .expect(201);
+    const ev = await lastOutbox('email.organization_invitation', 'race-b@example.com');
+    const b = await client();
+    await b
+      .post('/api/v1/auth/login', { email: 'race-b@example.com', password: PASSWORD })
+      .expect(200);
+    await b.post(`/api/v1/invitations/${ev!.token}/accept`).expect(200);
+    const members = (await a.get(`/api/v1/organizations/${orgId}/members`)).body.data as {
+      id: string;
+      email: string;
+    }[];
+    const idOf = (e: string) => members.find((m) => m.email === e)!.id;
+    const [r1, r2] = await Promise.all([
+      a.patch(`/api/v1/organizations/${orgId}/members/${idOf('race-b@example.com')}`, {
+        role: 'brand_admin',
+      }),
+      b.patch(`/api/v1/organizations/${orgId}/members/${idOf('race-a@example.com')}`, {
+        role: 'brand_admin',
+      }),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+    const owners = await db.organizationMember.count({
+      where: { organizationId: orgId, role: { key: 'brand_owner' } },
+    });
+    expect(owners).toBe(1);
+  });
+
+  it('using one reset link invalidates every other outstanding reset link', async () => {
+    await registerVerifiedUser('two-links@example.com');
+    const anon = await client();
+    await anon.post('/api/v1/auth/password/forgot', { email: 'two-links@example.com' }).expect(202);
+    const t1 = (await lastOutbox('email.password_reset_requested', 'two-links@example.com'))!.token;
+    await anon.post('/api/v1/auth/password/forgot', { email: 'two-links@example.com' }).expect(202);
+    const t2 = (await lastOutbox('email.password_reset_requested', 'two-links@example.com'))!.token;
+    expect(t2).not.toBe(t1);
+    await anon
+      .post('/api/v1/auth/password/reset', { token: t2, password: 'owner chose this one' })
+      .expect(200);
+    const old = await anon
+      .post('/api/v1/auth/password/reset', { token: t1, password: 'attacker wants this one' })
+      .expect(400);
+    expect(old.body.error.code).toBe('INVALID_TOKEN');
+  });
+
+  it('rejects an out-of-range If-Match as 400 (was a 500 on the int4 column)', async () => {
+    const o = await registerVerifiedUser('ifmatch@example.com', {
+      intent: 'brand',
+      organizationName: 'IfMatch Org',
+    });
+    const orgId = (await o.get('/api/v1/organizations')).body.data[0].id as string;
+    await o
+      .patch(`/api/v1/organizations/${orgId}`, { name: 'X Y' }, { 'If-Match': '99999999999' })
+      .expect(400);
+  });
+
+  it('keeps one-time tokens out of request logs', async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: 'info' }, { write: (l: string) => void lines.push(l) });
+    const logged = createApp({ env, db, logger });
+    const agent = request.agent(logged);
+    const csrf = (await agent.get('/api/v1/auth/csrf')).body.data.csrfToken as string;
+    const secret = 'S3cretInviteTokenValue_abcdefghijklmnop';
+    await agent
+      .post(`/api/v1/invitations/${secret}/accept`)
+      .set('X-CSRF-Token', csrf)
+      .set('Referer', `http://localhost:3000/reset-password?token=${secret}`);
+    await agent.get(`/api/v1/auth/csrf?token=${secret}`);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join('\n')).not.toContain(secret);
   });
 });
 

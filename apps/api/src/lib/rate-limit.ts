@@ -40,6 +40,8 @@ export function limiter(
 export const emailKey = (body: unknown) =>
   typeof body === 'object' && body && 'email' in body
     ? String((body as { email: unknown }).email)
+        // Same normalisation as the Zod email schema, so ' a@x.in' cannot get its own budget.
+        .trim()
         .toLowerCase()
         .slice(0, 254)
     : '';
