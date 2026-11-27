@@ -61,6 +61,19 @@ export interface RequestOptions {
  * tries one silent refresh-token rotation before giving up.
  */
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  return (await apiWithMeta<T>(path, opts)).data;
+}
+
+export interface ApiResult<T> {
+  data: T;
+  meta: SuccessEnvelope<T>['meta'] | null;
+}
+
+/** Same as api() but also returns the envelope meta (e.g. meta.pagination.nextCursor). */
+export async function apiWithMeta<T>(
+  path: string,
+  opts: RequestOptions = {},
+): Promise<ApiResult<T>> {
   const method = opts.method ?? 'GET';
   const doFetch = async () =>
     fetch(`/api/v1${path}`, {
@@ -77,7 +90,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
 
   let res = await doFetch();
   if (res.status === 401 && !opts.noRefresh && (await refreshSession())) res = await doFetch();
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) return { data: undefined as T, meta: null };
   const body = (await res.json().catch(() => null)) as SuccessEnvelope<T> | ErrorEnvelope | null;
   if (!res.ok || !body || body.success === false) {
     const err = body && body.success === false ? body.error : null;
@@ -88,7 +101,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
       (err?.details?.fields as Record<string, string> | undefined) ?? {},
     );
   }
-  return body.data;
+  return { data: body.data, meta: body.meta };
 }
 
 /** New idempotency key per user action (MS §39). */
