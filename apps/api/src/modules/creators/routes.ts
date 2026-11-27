@@ -329,6 +329,18 @@ export function agencyRoutes(ctx: AppContext): Router {
     send(req, res, 200, items, meta);
   });
 
+  /**
+   * Agency fee tiers (REQ-44.02) are FEATURE_GATED until Phase 3 (criterion 31): members get
+   * FEATURE_DISABLED, everyone else the usual 404. No tier, fee or commission value exists.
+   */
+  r.get('/:id/fee-tiers', async (req, _res) => {
+    const { id } = parse(idParam, req.params);
+    await agencies.requireAgency(ctx, req, id, 'org:read');
+    throw new AppError('FEATURE_DISABLED', 'Agency fee tiers are not available yet.', {
+      flag: 'agency.fee_tiers',
+    });
+  });
+
   r.post('/:id/client-invitations', requireVerifiedEmail, async (req, res) => {
     const { id } = parse(idParam, req.params);
     const { clientOrganizationSlug } = parse(clientInvitationSchema, req.body);
