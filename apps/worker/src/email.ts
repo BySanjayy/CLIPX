@@ -61,6 +61,44 @@ export function safeName(input: string, fallback: string): string {
   return urlLike.test(cleaned) ? fallback : cleaned;
 }
 
+const LINK_REMOVED = '[link removed]';
+/** URL-like runs: schemes, protocol-relative, www., anything with @, bare domain names. */
+const URL_LIKE_GLOBAL =
+  /(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.)[^\s"'<>()]*|[^\s"'<>()]*@[^\s"'<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)\b[^\s"'<>()]*/gi;
+
+/**
+ * Notification text is composed by the API but can embed user-controlled values
+ * (campaign titles, organization names, ticket subjects). Same rules as safeName (D-030):
+ * control characters stripped, nothing URL-like survives. Longer text keeps its words and
+ * loses only the URL-like parts, so the email still says what happened.
+ */
+export function safeText(input: string, max: number): string {
+  return (
+    input
+      // eslint-disable-next-line no-control-regex -- removing control characters is the point
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(URL_LIKE_GLOBAL, LINK_REMOVED)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, max)
+  );
+}
+
+/** MS §41 notification email (topic email.notification, queued by the API's notify()). */
+function renderNotification(to: string, payload: Payload, webOrigin: string): EmailMessage | null {
+  const title = safeText(str(payload, 'title'), 160);
+  const body = safeText(str(payload, 'body'), 1000);
+  if (!title && !body) return null;
+  // The subject line never carries even a defanged link: fall back to a generic subject.
+  const subject =
+    title && !title.includes(LINK_REMOVED) ? title : `You have a new ${BRAND.name} notification`;
+  return {
+    to,
+    subject,
+    text: `${body || subject}\n\nSign in to see the details: ${webOrigin}/login\n\nYou can choose which emails you receive in your ${BRAND.name} notification settings.`,
+  };
+}
+
 /**
  * Map outbox topics to emails. Returns null for topics this worker does not
  * handle (they stay for later phases' consumers). Copy is placeholder product
@@ -106,6 +144,8 @@ export function renderEmail(
         subject: `You're invited to join ${safeName(str(payload, 'organizationName'), 'a workspace')} on ${BRAND.name}`,
         text: `You have been invited to join ${safeName(str(payload, 'organizationName'), 'a workspace')} as ${str(payload, 'role').replace(/_/g, ' ')}.\nAccept: ${webOrigin}/invite/${encodeURIComponent(str(payload, 'token'))}\n\nThis invitation expires in 7 days.`,
       };
+    case 'email.notification':
+      return renderNotification(to, payload, webOrigin);
     default:
       return null;
   }

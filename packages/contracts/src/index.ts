@@ -4,3 +4,4 @@ export * from './rbac';
 export * from './auth';
 export * from './organizations';
 export * from './campaigns';
+export * from './engagement';

@@ -25,6 +25,8 @@ export const HANDLED_TOPICS = [
   'email.password_reset_requested',
   'email.password_changed_notice',
   'email.organization_invitation',
+  // MS §41 notification emails queued by the API's notify(); recipient = aggregate id (user id).
+  'email.notification',
 ] as const;
 
 /**

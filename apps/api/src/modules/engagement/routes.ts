@@ -1,28 +1,8 @@
-import { Router } from 'express';
-import type { AppContext } from '../../context';
+// Phase 2 workstreams (f) and (g): routers mounted in app.ts.
+//   /notifications, /notification-preferences  -> notifications.ts (MS §41)
+//   /support, /admin/support                   -> support.ts (MS §44 Support, §43, §10.4)
+//   /referrals, /leaderboard                   -> referrals.ts (MS §44 Creator growth)
 
-// Phase 2 workstream stub: routers are mounted in app.ts; implementation lands per workstream.
-
-export function notificationRoutes(_ctx: AppContext): Router {
-  return Router();
-}
-
-export function notificationPreferenceRoutes(_ctx: AppContext): Router {
-  return Router();
-}
-
-export function supportRoutes(_ctx: AppContext): Router {
-  return Router();
-}
-
-export function adminSupportRoutes(_ctx: AppContext): Router {
-  return Router();
-}
-
-export function referralRoutes(_ctx: AppContext): Router {
-  return Router();
-}
-
-export function leaderboardRoutes(_ctx: AppContext): Router {
-  return Router();
-}
+export { notificationPreferenceRoutes, notificationRoutes } from './notifications';
+export { adminSupportRoutes, supportRoutes } from './support';
+export { leaderboardRoutes, referralRoutes } from './referrals';

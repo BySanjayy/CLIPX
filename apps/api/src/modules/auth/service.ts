@@ -4,8 +4,10 @@ import type { RegisterRequest } from '@clipx/contracts';
 import { Prisma, type Tx } from '@clipx/database';
 import { newOpaqueToken, sha256Hex } from '@clipx/utilities';
 import type { AppContext } from '../../context';
+import { BRAND } from '@clipx/config';
 import { audit, outbox } from '../../lib/audit';
 import { AppError } from '../../lib/http';
+import { notify } from '../../lib/notify';
 import { uniqueOrgSlug } from '../organizations/service';
 import { recordAcceptances } from '../../lib/legal';
 import { PRIVILEGED_PLATFORM_ROLES } from '@clipx/contracts';
@@ -395,6 +397,14 @@ export async function confirmEmailVerification(
       entityType: 'user',
       entityId: row.userId,
       actorUserId: row.userId,
+    });
+    // MS §41 "Welcome": once per user (dedupe key), even if the email is verified again later.
+    await notify(tx, {
+      userId: row.userId,
+      type: 'welcome',
+      title: `Welcome to ${BRAND.name}`,
+      body: 'Your email address is verified and your account is ready.',
+      dedupeKey: 'welcome',
     });
   });
 }
