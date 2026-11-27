@@ -489,7 +489,7 @@ Production guard: application refuses to boot in production with any `is_test_on
 
 ### 12.5 `feature_flags` — Spec · **P1** — REQ-43.02, REQ-25.06
 
-Columns: `id`, `key text UNIQUE` (seed, all off by default: `payments.real_money`, `payouts.real_money`, `auth.phone_otp`, `social.tiktok`, `social.facebook`, `social.x`, `referrals.rewards`, `placements.paid`, `subscriptions`, `agency.fee_tiers` — from MS §18, §25, §44, D-003), `description`, `enabled boolean NOT NULL DEFAULT false`, `targeting jsonb` (environments, org/user allowlist), `is_kill_switch boolean`, `requires_approval boolean` (money flags), `updated_by`, `updated_at`, `version`. Every change → `audit_logs` with reason. History via audit log (or implied `feature_flag_versions`: DECISION-DB-17).
+Columns: `key` (PK), `description`, `enabled`, `rules`, `updated_by_id`, `version`. Flag keys and naming convention: **D-029**; the only source of keys is `packages/config/src/flags.ts` (all seeded OFF).
 
 ### 12.6 `idempotency_records` — Spec · **P1** — REQ-39.01–39.02
 

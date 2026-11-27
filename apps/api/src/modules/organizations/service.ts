@@ -15,6 +15,7 @@ import { audit, outbox } from '../../lib/audit';
 import { AppError, iso } from '../../lib/http';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const INVITE_CAPS = { perInviterPerHour: 20, perOrgPerDay: 100 } as const;
 const OWNER_ROLES: readonly OrgRole[] = ['brand_owner', 'agency_owner'];
 
 export function slugify(name: string): string {
@@ -248,6 +249,19 @@ export async function inviteMember(
   roleKey: OrgRole,
 ) {
   const actor = await requireOrgPermission(ctx, req, organizationId, 'org:members:invite');
+  // Abuse caps (D-030): 20 invitations/hour per inviter, 100/day per organization.
+  const now = Date.now();
+  const [byInviter, byOrg] = await Promise.all([
+    tx.organizationInvitation.count({
+      where: { invitedById: req.auth!.userId, createdAt: { gt: new Date(now - 3_600_000) } },
+    }),
+    tx.organizationInvitation.count({
+      where: { organizationId, createdAt: { gt: new Date(now - 86_400_000) } },
+    }),
+  ]);
+  if (byInviter >= INVITE_CAPS.perInviterPerHour || byOrg >= INVITE_CAPS.perOrgPerDay) {
+    throw new AppError('RATE_LIMITED', 'Invitation limit reached. Try again later.');
+  }
   assertRoleValidForType(roleKey, actor.organization.type);
   assertCanAssign(actor.roleKey, roleKey);
   const existingMember = await tx.organizationMember.findFirst({

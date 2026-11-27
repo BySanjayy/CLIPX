@@ -45,6 +45,23 @@ type Payload = Record<string, unknown>;
 const str = (p: Payload, k: string) => (typeof p[k] === 'string' ? (p[k] as string) : '');
 
 /**
+ * User-controlled names (organization, display name) go into emails from our domain.
+ * Strip control characters and replace anything URL-like so the platform cannot be used
+ * as a phishing relay ("Payout pending - verify at evil.example"), D-030.
+ */
+export function safeName(input: string, fallback: string): string {
+  const cleaned = input
+    // eslint-disable-next-line no-control-regex -- removing control characters is the point
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  if (!cleaned) return fallback;
+  const urlLike = /(https?:|\/\/|www\.|@|\b[a-z0-9-]+\.(?:[a-z]{2,}|xn--[a-z0-9-]+)\b)/i;
+  return urlLike.test(cleaned) ? fallback : cleaned;
+}
+
+/**
  * Map outbox topics to emails. Returns null for topics this worker does not
  * handle (they stay for later phases' consumers). Copy is placeholder product
  * copy pending review (MS §52), not legal text.
@@ -55,7 +72,7 @@ export function renderEmail(
   webOrigin: string,
   recipient?: string,
 ): EmailMessage | null {
-  const name = str(payload, 'displayName') || 'there';
+  const name = safeName(str(payload, 'displayName'), 'there');
   const to = str(payload, 'email') || recipient || '';
   if (!to) return null;
   switch (topic) {
@@ -86,8 +103,8 @@ export function renderEmail(
     case 'email.organization_invitation':
       return {
         to,
-        subject: `You're invited to join ${str(payload, 'organizationName')} on ${BRAND.name}`,
-        text: `You have been invited to join ${str(payload, 'organizationName')} as ${str(payload, 'role').replace(/_/g, ' ')}.\nAccept: ${webOrigin}/invite/${encodeURIComponent(str(payload, 'token'))}\n\nThis invitation expires in 7 days.`,
+        subject: `You're invited to join ${safeName(str(payload, 'organizationName'), 'a workspace')} on ${BRAND.name}`,
+        text: `You have been invited to join ${safeName(str(payload, 'organizationName'), 'a workspace')} as ${str(payload, 'role').replace(/_/g, ' ')}.\nAccept: ${webOrigin}/invite/${encodeURIComponent(str(payload, 'token'))}\n\nThis invitation expires in 7 days.`,
       };
     default:
       return null;

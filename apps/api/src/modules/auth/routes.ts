@@ -11,7 +11,7 @@ import {
 import type { AppContext } from '../../context';
 import { AppError, iso, parse, send } from '../../lib/http';
 import { clearAuthCookies, CSRF_COOKIE, REFRESH_COOKIE, setAuthCookies } from '../../lib/cookies';
-import { emailKey, limiter } from '../../lib/rate-limit';
+import { limiter } from '../../lib/rate-limit';
 import { requireAuth } from '../../middleware/auth';
 import * as auth from './service';
 
@@ -19,17 +19,28 @@ const MIN = 60_000;
 
 export function authRoutes(ctx: AppContext): Router {
   const r = Router();
-  const loginLimit = limiter('login', 15 * MIN, 20, emailKey);
-  const registerLimit = limiter('register', 60 * MIN, 20);
-  const resetLimit = limiter('password-reset', 60 * MIN, 5, emailKey);
-  const verifyLimit = limiter('email-verify', 60 * MIN, 10);
+  // Approved limits (D-019). Login abuse is further throttled per (email, IP) in throttle.ts.
+  const loginLimit = [
+    limiter('login', 15 * MIN, 20, 'ip+email'),
+    limiter('login-ip', 15 * MIN, 100, 'ip'),
+  ];
+  const registerLimit = [
+    limiter('register-ip', 60 * MIN, 100, 'ip'),
+    limiter('register-ip-email', 60 * MIN, 5, 'ip+email'),
+  ];
+  const forgotLimit = [
+    limiter('reset-email', 60 * MIN, 5, 'email'),
+    limiter('reset-ip', 60 * MIN, 20, 'ip'),
+  ];
+  const resetSubmitLimit = limiter('reset-submit-ip', 60 * MIN, 20, 'ip');
+  const verifyLimit = limiter('email-verify', 60 * MIN, 60, 'ip');
 
   /** Hands the browser its CSRF token (double-submit). The csrf middleware sets the cookie. */
   r.get('/csrf', (req, res) =>
     send(req, res, 200, { csrfToken: req.cookies[CSRF_COOKIE] as string }),
   );
 
-  r.post('/register', registerLimit, async (req, res) => {
+  r.post('/register', ...registerLimit, async (req, res) => {
     const input = parse(registerRequestSchema, req.body);
     await auth.register(ctx, req, input);
     send(req, res, 202, {
@@ -38,7 +49,7 @@ export function authRoutes(ctx: AppContext): Router {
     });
   });
 
-  r.post('/login', loginLimit, async (req, res) => {
+  r.post('/login', ...loginLimit, async (req, res) => {
     const { email, password } = parse(loginRequestSchema, req.body);
     const tokens = await auth.login(ctx, req, email, password);
     setAuthCookies(res, ctx.env, tokens.accessToken, tokens.refreshToken);
@@ -95,7 +106,7 @@ export function authRoutes(ctx: AppContext): Router {
     send(req, res, 200, { emailVerified: true });
   });
 
-  r.post('/password/forgot', resetLimit, async (req, res) => {
+  r.post('/password/forgot', ...forgotLimit, async (req, res) => {
     const { email } = parse(emailRequestSchema, req.body);
     await auth.forgotPassword(ctx, req, email);
     send(req, res, 202, {
@@ -104,14 +115,14 @@ export function authRoutes(ctx: AppContext): Router {
     });
   });
 
-  r.post('/password/reset', resetLimit, async (req, res) => {
+  r.post('/password/reset', resetSubmitLimit, async (req, res) => {
     const { token, password } = parse(passwordResetSchema, req.body);
     await auth.resetPassword(ctx, req, token, password);
     clearAuthCookies(res, ctx.env);
     send(req, res, 200, { passwordReset: true });
   });
 
-  r.post('/password/change', loginLimit, requireAuth, async (req, res) => {
+  r.post('/password/change', ...loginLimit, requireAuth, async (req, res) => {
     const { currentPassword, newPassword } = parse(passwordChangeSchema, req.body);
     await auth.changePassword(
       ctx,
@@ -122,6 +133,16 @@ export function authRoutes(ctx: AppContext): Router {
       newPassword,
     );
     send(req, res, 200, { passwordChanged: true });
+  });
+
+  /** Recent authentication for sensitive admin actions (D-019). */
+  r.post('/reauthenticate', ...loginLimit, requireAuth, async (req, res) => {
+    const { password } = parse(z.object({ password: z.string().min(1).max(128) }), req.body);
+    const at = await auth.reauthenticate(ctx, req, req.auth!.userId, req.auth!.sessionId, password);
+    send(req, res, 200, {
+      reauthenticatedAt: at.toISOString(),
+      validForSeconds: ctx.env.REAUTH_WINDOW_SECONDS,
+    });
   });
 
   r.get('/sessions', requireAuth, async (req, res) => {

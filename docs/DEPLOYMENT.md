@@ -96,3 +96,19 @@ Infrastructure-as-code: `infrastructure/{docker,aws,terraform}/` (ARCHITECTURE.m
 
 ## 8. Scalability plan (MS §49, REQ-49.04)
 Plan for 1k / 10k / 100k / 1M creators is a Phase 4 deliverable; capacity is estimated from actual active users, campaign counts, submission volume and provider quotas, and no million-user readiness is claimed without load testing.
+
+## Client IP derivation: production gate (D-019)
+
+**Status: BLOCKING for staging and production.** The API trusts `X-Forwarded-For` only from proxies listed in `TRUST_PROXY` and refuses to boot in staging/production unless `TRUST_PROXY` is set and `CLIENT_IP_TOPOLOGY_VERIFIED=true`.
+
+Known limitation: the Next.js rewrite (`/api/v1/*` -> API) forwards the client's `X-Forwarded-For` unchanged and adds none. So:
+- locally, client IPs are not trustworthy (all users appear as the proxy address unless `TRUST_PROXY=loopback`, which then trusts client-supplied headers);
+- in production the edge must **overwrite or append** `X-Forwarded-For` with the real socket address, and the API must not be reachable except through trusted hops.
+
+Checklist before setting `CLIENT_IP_TOPOLOGY_VERIFIED=true`:
+1. The API listens on a private interface (`API_HOST`) and its port is not reachable from the internet (security group / firewall test from outside).
+2. Route `/api/v1` from the load balancer directly to the API, or confirm the hop in front of the API appends the real client address.
+3. `TRUST_PROXY` lists exactly those hops (CIDR of the load balancer subnet, `loopback` only if Next.js runs on the same host behind that load balancer).
+4. Test: request with a forged `X-Forwarded-For: 203.0.113.1` from outside; the session/audit IP recorded must be your real egress IP, not 203.0.113.1.
+5. Record the test result and date in DEVELOPMENT_PROGRESS.md.
+

@@ -1,6 +1,6 @@
-# CLIPX - Phase 2 Scope (PROPOSED, not approved)
+# CLIPX - Phase 2 Scope (APPROVED 2026-11-27 with the safeguards in DECISIONS.md D-019..D-030)
 
-> Drafted 2026-11-27 during the Phase 1 closure review (see `docs/PHASE2_READINESS.md`). Reviewed by the lead agent; nothing here is implemented or approved. Update after closure review: X20 is partly resolved (Phase 1 axe checks now include the WCAG 2.2 AA rule set); the Phase 1 org-brand endpoints (REQ-34.03) remain NOT_STARTED and are carried into workstream (e).
+> **Approved by the user on 2026-11-27.** Where this document says [P] or "decision", the decisions in DECISIONS.md D-019..D-030 now apply (e.g. sandbox endpoint `POST /campaigns/:id/sandbox-funding`, table `sandbox_funding_records`, flag names per D-029, no fee values seeded per D-028, database-polled jobs per D-024). Drafted 2026-11-27 during the Phase 1 closure review (see `docs/PHASE2_READINESS.md`). Reviewed by the lead agent; nothing here is implemented or approved. Update after closure review: X20 is partly resolved (Phase 1 axe checks now include the WCAG 2.2 AA rule set); the Phase 1 org-brand endpoints (REQ-34.03) remain NOT_STARTED and are carried into workstream (e).
 
 **Status:** proposal for user review. Phase 2 has not been approved (SESSION_HANDOFF §1, DEVELOPMENT_PROGRESS). Nothing here is implemented.
 **Basis:** EP §4 Phase 2 + §8; D-003 (Phase 2 = MS §53 Phase 2 + non-money parts of MS §53 Phase 7 items; money parts FEATURE_GATED until Phase 3/4); D-005 (MS §9 routes win); D-013 (fees test-only). 102 FEATURE_MATRIX rows have `2` in Ph (all NOT_STARTED).
@@ -61,7 +61,7 @@
 - **API:** none of these features has endpoints in MS §30-§38 - all names: decision needed.
 - **Tables:** `referrals` (link/code + attribution only), `featured_placements` (admin-curated, unpaid), `support_tickets`, `support_messages` (internal notes hidden from requester); help-content storage depends on CMS decision (PRD Q10).
 - **Phase 2 builds:** referral link generation and attribution record; leaderboard opt-in toggle + page in GATED/empty state until a ranking metric with real data exists (metric not specified; data Phase 3); featured placement as admin-curated flag feeding Discover "Featured"; tickets: create, status, history, attachments, internal notes, escalation, copyright-report category, resolution history.
-- **FEATURE_GATED (money):** referral rewards (BR-1406; flag `marketplace.referrals` seeded OFF), paid placements (no flag seeded yet), subscriptions. Disputes (REQ-28.05) and appeals (REQ-36.05) stay Phase 4.
+- **FEATURE_GATED (money):** referral rewards (BR-1406; flag `referrals.rewards` seeded OFF (D-029)), paid placements (flag `placements.paid`, OFF), subscriptions. Disputes (REQ-28.05) and appeals (REQ-36.05) stay Phase 4.
 
 ### (g) Notifications for these flows (MS §41; in Phase 2 per EP §4 "Notifications and user-facing workflow states"; FM REQ-41.01/41.03/41.04 Ph 2)
 - **REQ:** 41.01 (in-app + email; SMS FEATURE_GATED), 41.02 (Phase 2 subset), 41.03, 41.04, 09.C12, 09.B13 (notifications).
@@ -88,7 +88,7 @@
 
 **Gating (names proposed, decision; see conflict X8 on flag naming):**
 - Env `SANDBOX_FUNDING_ENABLED` (default false). `packages/config` superRefine rejects `true` when `APP_ENV=production`, mirroring the existing `REAL_MONEY_ENABLED` guard. It is also mutually exclusive with `REAL_MONEY_ENABLED`.
-- Feature flag `funding.sandbox` (seeded OFF). The sandbox route is mounted only when env and flag are both on; otherwise 404.
+- Feature flag `sandbox.funding` (seeded OFF; D-029). The sandbox route is mounted only when env and flag are both on; otherwise 404.
 - Startup assertion: production refuses to boot if `sandbox_funding_confirmations` has any row.
 - No setting key is used, because no amounts are configured by it.
 
@@ -116,7 +116,7 @@
 - **Dev/test stub table `sandbox_platform_connections`:** creator_user_id, platform (enabled platforms only; TikTok/Facebook/X disabled, REQ-18.04), status `SIMULATED_CONNECTED`, `is_simulated CHECK true`, created_at.
   - **No** handle, external id, avatar, scopes, follower or view counts are stored or shown (EP §9; REQ-18.07).
   - Created by a labelled "Simulate connection (test)" control (onboarding step 3 / settings Accounts tab) or by seed.
-  - Gated by env `SANDBOX_SOCIAL_ENABLED` + flag `social.sandbox` (names proposed), with the same production refusal as §2.
+  - Gated by env `SANDBOX_PLATFORM_CONNECTIONS_ENABLED` + flag `sandbox.platform_connections` (D-029), with the same production refusal as §2.
 - **Missing data never counts as passing:** if a campaign sets min followers or account eligibility (MS §15 step 4, BR-308), the check returns `UNAVAILABLE` -> `CREATOR_NOT_ELIGIBLE` (reason "account data unavailable"). Alternative (skip the check in non-prod): decision.
 - **Membership trace:** `campaign_members` stores a join-check snapshot including `platformConnection.source='SANDBOX'`. Phase 3 can then require re-verification of those memberships (decision).
 - **Phase 3:** replaced by `social_accounts` + REQ-18.10 adapter; stub table dropped by forward migration (dev/test rows only).
@@ -146,7 +146,7 @@
 19. Idempotency on mutations: replay with same key + payload returns the stored result; different payload -> 409 `IDEMPOTENCY_CONFLICT`. Covered: campaign create, duplicate, cancel, simulated funding, application create, client invitation, ticket create.
 20. Audit: every lifecycle transition, admin decision, application decision, simulated funding, invitation and agency-client change writes `audit_logs` (actor, from, to, reason, requestId).
 21. Notifications: each Phase 2 type fires once per event (dedupe_key replay test); preferences honoured; email goes through outbox relay; unread count correct after read/read-all/delete.
-22. Sandbox guards: config rejects `SANDBOX_FUNDING_ENABLED` / `SANDBOX_SOCIAL_ENABLED` in production (unit, like `env.test.ts`); routes 404 when off; production boot fails if sandbox rows exist.
+22. Sandbox guards: config rejects `SANDBOX_FUNDING_ENABLED` / `SANDBOX_PLATFORM_CONNECTIONS_ENABLED` in production (unit, like `env.test.ts`); routes 404 when off; production boot fails if sandbox rows exist.
 23. Labelling: Playwright asserts the "Simulated" badge next to every simulated amount and connection; copy-lint finds no banned custody words.
 24. No ledger: schema test asserts no ledger/payment/quote/order tables and no confirmed-funding column exist in Phase 2.
 25. No fabricated data: Phase-3-dependent fields return `null` + status and the UI shows the unavailable state; sandbox connections store no handle/follower/view values.

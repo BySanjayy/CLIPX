@@ -7,11 +7,14 @@ import type { AppContext } from '../../context';
 import { audit, outbox } from '../../lib/audit';
 import { AppError } from '../../lib/http';
 import { uniqueOrgSlug } from '../organizations/service';
+import { recordAcceptances } from '../../lib/legal';
+import { PRIVILEGED_PLATFORM_ROLES } from '@clipx/contracts';
+import { assertNotThrottled, clearThrottle, recordFailure, throttleKey } from './throttle';
 
 const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
-const MAX_FAILED_LOGINS = 10;
-const LOCKOUT_MS = 15 * 60 * 1000;
+/** Concurrent refresh grace window (D-019). */
+export const REFRESH_GRACE_MS = 10_000;
 
 export interface IssuedTokens {
   accessToken: string;
@@ -133,6 +136,8 @@ async function createAccount(
       actorUserId: user.id,
       metadata: { intent: input.intent },
     });
+    // MS §12 step 1: acceptance of relevant terms is stored with the document version (D-030).
+    await recordAcceptances(tx, req, user.id, ['terms', 'privacy'], 'signup');
   });
 }
 
@@ -142,6 +147,13 @@ async function issueSession(
   req: Request,
   userId: string,
 ): Promise<IssuedTokens> {
+  // Privileged platform roles get a shorter maximum session (D-019).
+  const privileged = await tx.userRole.count({
+    where: { userId, revokedAt: null, role: { key: { in: [...PRIVILEGED_PLATFORM_ROLES] } } },
+  });
+  const ttlSeconds = privileged
+    ? Math.min(ctx.env.ADMIN_SESSION_TTL_SECONDS, ctx.env.REFRESH_TOKEN_TTL_SECONDS)
+    : ctx.env.REFRESH_TOKEN_TTL_SECONDS;
   const session = await tx.authSession.create({
     data: {
       userId,
@@ -149,7 +161,7 @@ async function issueSession(
       // req.ip can come from X-Forwarded-For; cap it to the column size so a long header
       // cannot turn login into a 500 (trust-proxy topology itself: see PHASE2_READINESS G-01).
       ipAddress: req.ip?.slice(0, 64) ?? null,
-      expiresAt: new Date(Date.now() + ctx.env.REFRESH_TOKEN_TTL_SECONDS * 1000),
+      expiresAt: new Date(Date.now() + ttlSeconds * 1000),
     },
   });
   const refreshToken = newOpaqueToken();
@@ -174,42 +186,30 @@ export async function login(
   email: string,
   password: string,
 ): Promise<IssuedTokens> {
-  const user = await ctx.db.user.findUnique({ where: { email } });
-  if (!user || !user.passwordHash) {
-    await burnPasswordCheck(password);
-    throw new AppError('INVALID_CREDENTIALS');
-  }
   const now = new Date();
-  if (user.lockedUntil && user.lockedUntil > now) {
-    await burnPasswordCheck(password);
-    // Same generic error as a wrong password: lockout must not confirm the account exists.
-    throw new AppError('INVALID_CREDENTIALS');
-  }
-  const valid = await verifyPassword(user.passwordHash, password);
-  if (!valid) {
-    await ctx.db.$transaction(async (tx) => {
-      // Atomic increment: parallel wrong guesses cannot all read the same old count.
-      const { failedLoginCount: failed } = await tx.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: { increment: 1 } },
-        select: { failedLoginCount: true },
-      });
-      if (failed >= MAX_FAILED_LOGINS) {
-        await tx.user.update({
-          where: { id: user.id },
-          data: { failedLoginCount: 0, lockedUntil: new Date(now.getTime() + LOCKOUT_MS) },
-        });
-      }
-      await audit(tx, req, {
-        action: failed >= MAX_FAILED_LOGINS ? 'auth.locked_out' : 'auth.login_failed',
-        entityType: 'user',
-        entityId: user.id,
-        actorType: 'system',
-      });
-    });
+  // Throttle per (email, IP) before any password work; identical for unknown emails (D-019).
+  const key = throttleKey(email, req.ip);
+  await assertNotThrottled(ctx.db, key, now);
+  const user = await ctx.db.user.findUnique({ where: { email } });
+  const valid = user?.passwordHash ? await verifyPassword(user.passwordHash, password) : false;
+  if (!user?.passwordHash) await burnPasswordCheck(password);
+  if (!user || !valid) {
+    const failures = await recordFailure(ctx.db, key, now);
+    if (user) {
+      await ctx.db.$transaction(async (tx) =>
+        audit(tx, req, {
+          action: 'auth.login_failed',
+          entityType: 'user',
+          entityId: user.id,
+          actorType: 'system',
+          metadata: { consecutiveFailuresFromClient: failures },
+        }),
+      );
+    }
     throw new AppError('INVALID_CREDENTIALS');
   }
   if (user.status !== 'active') throw new AppError('ACCOUNT_SUSPENDED');
+  await clearThrottle(ctx.db, key);
   return ctx.db.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: user.id },
@@ -252,6 +252,40 @@ export async function refresh(
         data: { usedAt: now },
       });
       if (claimed.count === 0) {
+        // Grace window (D-019): two tabs refreshing at once present the same token. If it was
+        // rotated moments ago and its successor is still unused, issue another successor.
+        const current = await tx.refreshToken.findUnique({
+          where: { id: row.id },
+          include: { replacedBy: true },
+        });
+        const graceful =
+          current?.usedAt &&
+          now.getTime() - current.usedAt.getTime() <= REFRESH_GRACE_MS &&
+          current.replacedBy &&
+          !current.replacedBy.usedAt;
+        if (graceful) {
+          const sibling = newOpaqueToken();
+          await tx.refreshToken.create({
+            data: {
+              sessionId: row.sessionId,
+              tokenHash: sha256Hex(sibling),
+              expiresAt: row.session.expiresAt,
+            },
+          });
+          await audit(tx, req, {
+            action: 'auth.refresh_grace',
+            entityType: 'auth_session',
+            entityId: row.sessionId,
+            actorUserId: row.session.userId,
+            actorType: 'system',
+          });
+          const accessToken = await signAccessToken(
+            { sub: row.session.userId, sid: row.sessionId },
+            ctx.env.JWT_ACCESS_SECRET,
+            ctx.env.ACCESS_TOKEN_TTL_SECONDS,
+          );
+          return { accessToken, refreshToken: sibling, sessionId: row.sessionId };
+        }
         await tx.authSession.update({
           where: { id: row.sessionId },
           data: { revokedAt: now, revokedReason: 'refresh_reuse' },
@@ -480,4 +514,32 @@ export async function changePassword(
       actorUserId: userId,
     });
   });
+}
+
+/** Recent authentication (D-019): password re-entry stamps the current session. */
+export async function reauthenticate(
+  ctx: AppContext,
+  req: Request,
+  userId: string,
+  sessionId: string,
+  password: string,
+): Promise<Date> {
+  const now = new Date();
+  const user = await ctx.db.user.findUniqueOrThrow({ where: { id: userId } });
+  const key = throttleKey(user.email, req.ip);
+  await assertNotThrottled(ctx.db, key, now);
+  if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
+    await recordFailure(ctx.db, key, now);
+    throw new AppError('INVALID_CREDENTIALS', 'The password is incorrect.');
+  }
+  await clearThrottle(ctx.db, key);
+  await ctx.db.$transaction(async (tx) => {
+    await tx.authSession.update({ where: { id: sessionId }, data: { reauthenticatedAt: now } });
+    await audit(tx, req, {
+      action: 'auth.reauthenticated',
+      entityType: 'auth_session',
+      entityId: sessionId,
+    });
+  });
+  return now;
 }

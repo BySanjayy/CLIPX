@@ -102,5 +102,5 @@ All require professionally drafted content; placeholder text must not ship (MS �
 | L-10 | MS §55 payment DoD: verified provider integration, approved commercial use, reconciliation, idempotency, transaction boundaries, concurrency safety, failure recovery, auditability, approved financial/regulatory arrangements | engineering + business/legal | OPEN |
 | L-11 | Monitoring and alerts live (MS §50); incident response documented | engineering | OPEN |
 | L-12 | Environments isolated; staging cannot send real payouts (MS §51) | engineering | OPEN |
-| L-13 | `payments.live_mode` / `payouts.live_mode` enabled only via audited maker-checker action after L-01–L-12 | engineering + business/legal | OPEN |
+| L-13 | `payments.real_money` / `payouts.real_money` flags (D-029) plus `REAL_MONEY_ENABLED` enabled only via audited maker-checker action after L-01–L-12 | engineering + business/legal | OPEN |
 | L-14 | Known limitations and unresolved dependency report published (MS §54) | engineering | OPEN |

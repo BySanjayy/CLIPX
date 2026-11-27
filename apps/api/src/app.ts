@@ -3,7 +3,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
-import { corsOrigins } from '@clipx/config';
+import { corsOrigins, trustProxySetting } from '@clipx/config';
 import type { AppContext } from './context';
 import { send } from './lib/http';
 import { authenticate } from './middleware/auth';
@@ -22,10 +22,10 @@ export function scrubTokens(url: string | undefined): string | undefined {
 export function createApp(ctx: AppContext) {
   const app = express();
   app.disable('x-powered-by');
-  // Hop-count trust of X-Forwarded-For. KNOWN GAP (PHASE2_READINESS G-01): the Next.js rewrite
-  // forwards client XFF unchanged and adds none, so req.ip is spoofable and, without XFF, all
-  // proxied users share the proxy address. Topology decision needed before production.
-  app.set('trust proxy', 1);
+  // Forwarding headers are trusted only from explicitly configured proxies (D-019).
+  // Unset TRUST_PROXY = trust none: req.ip is the socket address. Deployed environments
+  // refuse to boot until TRUST_PROXY is set and the topology is verified (config gate).
+  app.set('trust proxy', trustProxySetting(ctx.env));
 
   app.use(requestId);
   app.use(

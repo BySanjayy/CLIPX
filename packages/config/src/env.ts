@@ -42,6 +42,31 @@ export const serverEnvSchema = z
 
     /** Real money must stay off until legal/provider approvals are recorded (D-013). */
     REAL_MONEY_ENABLED: bool.default(false),
+
+    /** Interface the API binds to (D-019). Containers override with 0.0.0.0. */
+    API_HOST: z.string().default('127.0.0.1'),
+    /**
+     * Proxies whose X-Forwarded-For is trusted: comma-separated IPs/CIDRs or proxy-addr
+     * keywords (loopback, linklocal, uniquelocal). Unset = trust none (D-019).
+     */
+    TRUST_PROXY: optionalString,
+    /** Set by operations only after verifying the edge overwrites/appends XFF (D-019). */
+    CLIENT_IP_TOPOLOGY_VERIFIED: bool.default(false),
+    /** 12 h maximum session for privileged platform roles (D-019). */
+    ADMIN_SESSION_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(900)
+      .default(60 * 60 * 12),
+    /** Window in which a password re-entry counts as recent authentication (D-019). */
+    REAUTH_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+
+    // Simulation and gated capabilities (D-022..D-026, D-029). All fail closed in production.
+    SANDBOX_FUNDING_ENABLED: bool.default(false),
+    SANDBOX_PLATFORM_CONNECTIONS_ENABLED: bool.default(false),
+    UPLOADS_ENABLED: bool.default(false),
+    UPLOADS_DEV_SCAN_AUTOCLEAN: bool.default(false),
+    ADMIN_APPROVALS_ENABLED: bool.default(false),
   })
   .superRefine((env, ctx) => {
     // A production build must say which deployed environment it is; the 'local'
@@ -74,11 +99,60 @@ export const serverEnvSchema = z
         message: 'required when EMAIL_TRANSPORT=smtp',
       });
     }
-    if (env.REAL_MONEY_ENABLED && env.APP_ENV !== 'production') {
+    const deployed = env.APP_ENV === 'production' || env.APP_ENV === 'staging';
+    if (deployed && !env.TRUST_PROXY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRUST_PROXY'],
+        message: `must list the trusted proxies in ${env.APP_ENV} (D-019)`,
+      });
+    }
+    if (deployed && !env.CLIENT_IP_TOPOLOGY_VERIFIED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CLIENT_IP_TOPOLOGY_VERIFIED'],
+        message: `deployment blocked until client-IP derivation is verified (D-019, DEPLOYMENT.md)`,
+      });
+    }
+    if (env.TRUST_PROXY && /^(true|\d+)$/i.test(env.TRUST_PROXY.trim())) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRUST_PROXY'],
+        message: 'must name proxies explicitly; hop counts and "true" are not allowed (D-019)',
+      });
+    }
+    if (env.APP_ENV === 'production') {
+      const simulation: (keyof typeof env)[] = [
+        'SANDBOX_FUNDING_ENABLED',
+        'SANDBOX_PLATFORM_CONNECTIONS_ENABLED',
+        'UPLOADS_DEV_SCAN_AUTOCLEAN',
+      ];
+      for (const k of simulation)
+        if (env[k])
+          ctx.addIssue({
+            code: 'custom',
+            path: [k],
+            message: 'simulation is never allowed in production',
+          });
+      if (env.UPLOADS_ENABLED)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['UPLOADS_ENABLED'],
+          message:
+            'blocked in production until durable storage and malware scanning are verified (D-025)',
+        });
+      if (env.ADMIN_APPROVALS_ENABLED)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ADMIN_APPROVALS_ENABLED'],
+          message: 'blocked in production until administrator 2FA exists (D-026)',
+        });
+    }
+    if (env.REAL_MONEY_ENABLED && (env.SANDBOX_FUNDING_ENABLED || env.APP_ENV !== 'production')) {
       ctx.addIssue({
         code: 'custom',
         path: ['REAL_MONEY_ENABLED'],
-        message: 'only allowed in production after approvals',
+        message: 'only allowed in production after approvals, never with sandbox funding',
       });
     }
   });
@@ -108,4 +182,13 @@ export function corsOrigins(env: ServerEnv): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** Express `trust proxy` value from TRUST_PROXY (D-019): explicit list, or false = trust none. */
+export function trustProxySetting(env: ServerEnv): string[] | false {
+  const list = (env.TRUST_PROXY ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length ? list : false;
 }

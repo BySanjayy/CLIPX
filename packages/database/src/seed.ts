@@ -5,18 +5,12 @@
  */
 import { config } from 'dotenv';
 import { createPrismaClient } from './client';
+import { FEATURE_FLAGS } from '@clipx/config/flags';
 import { syncRbacCatalog } from './rbac-seed';
 
 config({ path: '../../.env', quiet: true });
 
-const FLAGS: [string, string][] = [
-  ['payments.live', 'Real-money brand funding. OFF until provider + legal approval (D-013).'],
-  ['payouts.live', 'Real creator payouts. OFF until provider + legal approval (D-013).'],
-  ['auth.google', 'Google sign-in. OFF until OAuth credentials are configured.'],
-  ['auth.phone_otp', 'Phone OTP. OFF until an approved SMS provider is configured.'],
-  ['auth.two_factor', 'TOTP two-factor authentication. Not implemented in Phase 1.'],
-  ['marketplace.referrals', 'Referral rewards. Money-moving parts gated until Phase 3/4 (D-003).'],
-];
+const FLAGS = Object.entries(FEATURE_FLAGS);
 
 async function main() {
   if (process.env.APP_ENV === 'production') throw new Error('Seed refuses to run in production.');
@@ -32,8 +26,12 @@ async function main() {
         update: {},
       });
     }
-    // Placeholder commercial settings: explicitly TEST-ONLY, values intentionally not set here.
-    // Phase 3 seeds the MS §23 test defaults with isTestOnly=true.
+    // D-028: no fee, tax, commission or payout values are seeded. Pricing reads report
+    // "unconfigured" until approved values exist.
+    // Legacy flag names from Phase 1 (renamed by D-029) are removed if present.
+    await db.featureFlag.deleteMany({
+      where: { key: { in: ['payments.live', 'payouts.live', 'marketplace.referrals'] } },
+    });
     console.warn('Seed complete: RBAC catalog, feature flags (all OFF).');
   } finally {
     await db.$disconnect();

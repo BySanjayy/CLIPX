@@ -97,6 +97,7 @@ model User {
   roles               UserRole[]             @relation("UserRoles")
   rolesGranted        UserRole[]             @relation("RoleGrantedBy")
   twoFactor           TwoFactorCredential?
+  legalAcceptances    LegalAcceptance[]
   memberships         OrganizationMember[]
   invitationsSent     OrganizationInvitation[]
   organizationsCreated Organization[]        @relation("OrganizationCreatedBy")
@@ -145,6 +146,8 @@ model AuthSession {
   expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
   revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
   revokedReason String?   @map("revoked_reason") @db.VarChar(40)
+  /// Last password re-entry on this session (recent authentication for admin actions, D-019).
+  reauthenticatedAt DateTime? @map("reauthenticated_at") @db.Timestamptz(6)
 
   user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
   refreshTokens RefreshToken[]
@@ -480,3 +483,40 @@ model PlatformSetting {
   @@unique([key, version])
   @@map("platform_settings")
 }
+
+/// Login throttling per (email, client IP) pair (D-019): replaces account lockout.
+/// key = sha256(lower(email) + "|" + ip). Shared across API instances.
+model LoginThrottle {
+  key             String    @id @db.Char(64)
+  failures        Int       @default(0)
+  windowStartedAt DateTime  @map("window_started_at") @db.Timestamptz(6)
+  blockedUntil    DateTime? @map("blocked_until") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([updatedAt])
+  @@map("login_throttles")
+}
+
+/// Append-only record of legal document acceptance (D-030, MS §12 step 1, §15 step 8).
+model LegalAcceptance {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  /// e.g. terms, privacy, creator_agreement, brand_agreement, campaign_policy, content_rights, commercial_terms
+  documentKey     String   @map("document_key") @db.VarChar(60)
+  /// "unpublished-draft" until legal text is published (production launch gate).
+  documentVersion String   @map("document_version") @db.VarChar(40)
+  /// signup | campaign_submit | ...
+  context         String   @db.VarChar(40)
+  organizationId  String?  @map("organization_id") @db.Uuid
+  campaignId      String?  @map("campaign_id") @db.Uuid
+  ipAddress       String?  @map("ip_address") @db.VarChar(64)
+  userAgent       String?  @map("user_agent") @db.VarChar(400)
+  acceptedAt      DateTime @default(now()) @map("accepted_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, documentKey])
+  @@index([campaignId])
+  @@map("legal_acceptances")
+}
+

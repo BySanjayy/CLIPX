@@ -4,7 +4,9 @@ import { pino } from 'pino';
 import { loadServerEnv } from '@clipx/config';
 import { createPrismaClient } from '@clipx/database';
 import { fileTransport, smtpTransport } from './email';
+import { PollingScheduler } from './jobs';
 import { relayOnce } from './relay';
+import { outboxRetentionJob } from './retention';
 
 /**
  * Phase 1 worker: transactional-outbox relay for emails. BullMQ queues for
@@ -26,12 +28,16 @@ const opts = {
   webOrigin: env.WEB_ORIGIN,
 };
 let stopping = false;
+// Database-polled jobs (D-024). Phase 2 domain jobs register here.
+const scheduler = new PollingScheduler([outboxRetentionJob]);
 
 async function loop() {
   logger.info({ transport: env.EMAIL_TRANSPORT }, 'worker started');
   while (!stopping) {
     try {
       const r = await relayOnce(db, transport, opts);
+      const jobs = await scheduler.tick(db);
+      if (Object.values(jobs).some((n) => n > 0)) logger.info(jobs, 'jobs ran');
       if (r.done || r.failed) logger.info(r, 'outbox relay pass');
     } catch (err) {
       logger.error({ err }, 'relay pass failed');

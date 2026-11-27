@@ -61,7 +61,7 @@ Pre-release
 - [ ] Migrations reviewed (SQL read by a human), tested on a staging copy, backward-compatible with the running version (expand/contract)
 - [ ] Backup taken and **restore verified** before migration (MS §53 backup and restore testing)
 - [ ] Environment variables validated against `.env.example`; secrets from secret manager only
-- [ ] Feature flags reviewed; `payments.live_mode` / `payouts.live_mode` remain `false` unless COMPLIANCE_CHECKLIST.md launch items are all closed with recorded approval
+- [ ] Feature flags reviewed; `payments.real_money` / `payouts.real_money` (D-029) remain `false` unless COMPLIANCE_CHECKLIST.md launch items are all closed with recorded approval
 - [ ] Ledger reconciliation passes on staging; no open invariant alerts
 - [ ] Security review of changes touching auth, permissions, finance, uploads
 - [ ] Release notes: what changed, what was tested, known limitations

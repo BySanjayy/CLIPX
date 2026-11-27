@@ -10,6 +10,8 @@ declare global {
         sessionId: string;
         platformRoles: PlatformRole[];
         emailVerified: boolean;
+        /** Last password re-entry on this session (D-019 recent authentication). */
+        reauthenticatedAt: Date | null;
         /** 'cookie' requests must pass CSRF checks; 'bearer' requests are exempt. */
         via: 'cookie' | 'bearer';
       };

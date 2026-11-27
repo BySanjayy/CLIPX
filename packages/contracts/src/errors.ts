@@ -14,6 +14,7 @@ export const ERROR_CODES = [
   'FEATURE_DISABLED',
   'EMAIL_NOT_VERIFIED',
   'INVALID_TOKEN',
+  'REAUTHENTICATION_REQUIRED',
   // MS §39
   'AUTH_REQUIRED',
   'INVALID_CREDENTIALS',
@@ -60,6 +61,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   FEATURE_DISABLED: 403,
   EMAIL_NOT_VERIFIED: 403,
   INVALID_TOKEN: 400,
+  REAUTHENTICATION_REQUIRED: 403,
   AUTH_REQUIRED: 401,
   INVALID_CREDENTIALS: 401,
   PERMISSION_DENIED: 403,
@@ -106,4 +108,5 @@ export const ERROR_MESSAGES: Partial<Record<ErrorCode, string>> = {
   IDEMPOTENCY_CONFLICT: 'This request was already sent with different details.',
   INVALID_TOKEN: 'This link is invalid or has expired.',
   FEATURE_DISABLED: 'This feature is not available yet.',
+  REAUTHENTICATION_REQUIRED: 'Confirm your password to continue with this action.',
 };

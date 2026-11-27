@@ -10,17 +10,19 @@ let tdb: TestDatabase;
 let db: PrismaClient;
 let app: ReturnType<typeof createApp>;
 let env: ReturnType<typeof loadServerEnv>;
+let envSource: Record<string, string>;
 
 beforeAll(async () => {
   tdb = await startTestDatabase();
   db = createPrismaClient(tdb.url);
   await syncRbacCatalog(db);
-  env = loadServerEnv({
+  envSource = {
     NODE_ENV: 'test',
     APP_ENV: 'test',
     DATABASE_URL: tdb.url,
     JWT_ACCESS_SECRET: 'integration-test-secret-integration-test-secret',
-  });
+  };
+  env = loadServerEnv(envSource);
   app = createApp({ env, db, logger: pino({ level: 'silent' }) });
 }, 180_000);
 
@@ -212,22 +214,31 @@ describe('registration, verification and login', () => {
     expect(res.body.error.code).toBe('AUTH_REQUIRED');
   });
 
-  it('locks the account after repeated failures without revealing it', async () => {
+  it('throttles repeated failures per client instead of locking the account (D-019)', async () => {
     const c = await registerVerifiedUser('lockme@example.com');
     const other = await client();
-    for (let i = 0; i < 10; i++)
-      await other.post('/api/v1/auth/login', {
-        email: 'lockme@example.com',
-        password: 'wrong password!!',
-      });
+    for (let i = 0; i < 5; i++)
+      await other
+        .post('/api/v1/auth/login', { email: 'lockme@example.com', password: 'wrong password!!' })
+        .expect(401);
+    // Throttled now, even with the right password, and with the same answer for unknown emails.
     const res = await other
       .post('/api/v1/auth/login', { email: 'lockme@example.com', password: PASSWORD })
-      .expect(401);
-    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+      .expect(429);
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(res.body.error.details.retryAfterSeconds).toBeGreaterThan(0);
+    for (let i = 0; i < 5; i++)
+      await other
+        .post('/api/v1/auth/login', { email: 'ghost@example.com', password: 'x' })
+        .expect(401);
+    await other
+      .post('/api/v1/auth/login', { email: 'ghost@example.com', password: 'x' })
+      .expect(429);
+    // No account-wide lock: the user is not locked and existing sessions keep working.
     expect(
       (await db.user.findUniqueOrThrow({ where: { email: 'lockme@example.com' } })).lockedUntil,
-    ).not.toBeNull();
-    await c.get('/api/v1/me').expect(200); // existing sessions unaffected
+    ).toBeNull();
+    await c.get('/api/v1/me').expect(200);
   });
 });
 
@@ -243,6 +254,9 @@ describe('sessions and refresh rotation', () => {
       .split(';')[0]!;
     const refreshed = await c.post('/api/v1/auth/refresh').expect(200);
     expect(refreshed.body.data.sessionId).toBe(login.body.data.sessionId);
+    // The legitimate client keeps using its new token, so the successor is used: any later
+    // presentation of the old token is a genuine replay (outside the D-019 grace window).
+    await c.post('/api/v1/auth/refresh').expect(200);
 
     // Attacker replays the old refresh token.
     const attacker = await client();
@@ -747,6 +761,121 @@ describe('Phase 1 closure: independent-review fixes', () => {
     await agent.get(`/api/v1/auth/csrf?token=${secret}`);
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.join('\n')).not.toContain(secret);
+  });
+});
+
+describe('Phase 2 unit 1: D-019 hardening', () => {
+  let proxied: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    app = createApp({ env, db, logger: pino({ level: 'silent' }) });
+    // Same API, configured to trust a proxy on loopback (how a reviewed deployment works).
+    proxied = createApp({
+      env: loadServerEnv({ ...envSource, TRUST_PROXY: 'loopback' }),
+      db,
+      logger: pino({ level: 'silent' }),
+    });
+  });
+
+  async function loginAt(
+    target: ReturnType<typeof createApp>,
+    email: string,
+    password: string,
+    ip?: string,
+  ) {
+    const agent = request.agent(target);
+    const csrf = (await agent.get('/api/v1/auth/csrf')).body.data.csrfToken as string;
+    const r = agent.post('/api/v1/auth/login').set('X-CSRF-Token', csrf);
+    if (ip) r.set('X-Forwarded-For', ip);
+    return { res: await r.send({ email, password }), agent, csrf };
+  }
+
+  it('ignores X-Forwarded-For unless the proxy is explicitly trusted', async () => {
+    await registerVerifiedUser('xff@example.com');
+    const a = await loginAt(app, 'xff@example.com', PASSWORD, '203.0.113.9');
+    expect(a.res.status).toBe(200);
+    const s1 = await db.authSession.findUniqueOrThrow({ where: { id: a.res.body.data.sessionId } });
+    expect(s1.ipAddress).not.toBe('203.0.113.9');
+    const b = await loginAt(proxied, 'xff@example.com', PASSWORD, '203.0.113.9');
+    const s2 = await db.authSession.findUniqueOrThrow({ where: { id: b.res.body.data.sessionId } });
+    expect(s2.ipAddress).toBe('203.0.113.9');
+  });
+
+  it('failures from one IP never block the account owner on another IP', async () => {
+    await registerVerifiedUser('victim@example.com');
+    for (let i = 0; i < 8; i++)
+      await loginAt(proxied, 'victim@example.com', 'guess guess guess', '198.51.100.66');
+    expect(
+      (await loginAt(proxied, 'victim@example.com', PASSWORD, '198.51.100.66')).res.status,
+    ).toBe(429);
+    expect((await loginAt(proxied, 'victim@example.com', PASSWORD, '192.0.2.10')).res.status).toBe(
+      200,
+    );
+  });
+
+  it('refresh grace: a concurrent duplicate refresh within 10 s does not revoke the session', async () => {
+    await registerVerifiedUser('grace@example.com');
+    const { res, csrf } = await loginAt(app, 'grace@example.com', PASSWORD);
+    const rt = ([] as string[])
+      .concat(res.headers['set-cookie'] ?? [])
+      .find((c) => c.startsWith('clipx_rt='))!
+      .split(';')[0]!;
+    const send = () =>
+      request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', [rt, `clipx_csrf=${csrf}`])
+        .set('X-CSRF-Token', csrf);
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200); // the duplicate, moments later
+    const session = await db.authSession.findUniqueOrThrow({
+      where: { id: res.body.data.sessionId },
+    });
+    expect(session.revokedAt).toBeNull();
+    // Outside the grace window the same reuse is a replay and revokes the family.
+    const old = await db.refreshToken.findFirstOrThrow({
+      where: { sessionId: session.id, usedAt: { not: null } },
+      orderBy: { createdAt: 'asc' },
+    });
+    await db.refreshToken.update({
+      where: { id: old.id },
+      data: { usedAt: new Date(Date.now() - 60_000) },
+    });
+    expect((await send()).status).toBe(401);
+    expect(
+      (await db.authSession.findUniqueOrThrow({ where: { id: session.id } })).revokedReason,
+    ).toBe('refresh_reuse');
+  });
+
+  it('gives privileged roles a 12-hour session and supports re-authentication', async () => {
+    await registerVerifiedUser('admin-ttl@example.com');
+    const user = await db.user.findUniqueOrThrow({ where: { email: 'admin-ttl@example.com' } });
+    const role = await db.role.findUniqueOrThrow({ where: { key: 'platform_admin' } });
+    await db.userRole.create({ data: { userId: user.id, roleId: role.id } });
+    const admin = await client();
+    const res = await admin
+      .post('/api/v1/auth/login', { email: 'admin-ttl@example.com', password: PASSWORD })
+      .expect(200);
+    const s = await db.authSession.findUniqueOrThrow({ where: { id: res.body.data.sessionId } });
+    const hours = (s.expiresAt.getTime() - s.createdAt.getTime()) / 3_600_000;
+    expect(hours).toBeCloseTo(12, 1);
+    await admin.post('/api/v1/auth/reauthenticate', { password: 'wrong one' }).expect(401);
+    const ok = await admin.post('/api/v1/auth/reauthenticate', { password: PASSWORD }).expect(200);
+    expect(ok.body.data.validForSeconds).toBe(600);
+    expect(
+      (await db.authSession.findUniqueOrThrow({ where: { id: s.id } })).reauthenticatedAt,
+    ).not.toBeNull();
+  });
+
+  it('stores terms and privacy acceptance with a document version at signup', async () => {
+    await registerVerifiedUser('accept@example.com');
+    const user = await db.user.findUniqueOrThrow({ where: { email: 'accept@example.com' } });
+    const rows = await db.legalAcceptance.findMany({ where: { userId: user.id } });
+    expect(rows.map((r) => r.documentKey).sort()).toEqual(['privacy', 'terms']);
+    expect(
+      rows.every((r) => r.documentVersion === 'unpublished-draft' && r.context === 'signup'),
+    ).toBe(true);
+    await expect(db.legalAcceptance.delete({ where: { id: rows[0]!.id } })).rejects.toThrow(
+      /append-only/,
+    );
   });
 });
 

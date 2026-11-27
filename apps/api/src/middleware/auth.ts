@@ -49,6 +49,7 @@ export function authenticate(ctx: AppContext): RequestHandler {
       sessionId: session.id,
       platformRoles,
       emailVerified: !!session.user.emailVerifiedAt,
+      reauthenticatedAt: session.reauthenticatedAt,
       via: cookie ? 'cookie' : 'bearer',
     };
     next();
@@ -73,6 +74,20 @@ export function requirePlatformPermission(permission: Permission): RequestHandle
     if (!req.auth) return next(new AppError('AUTH_REQUIRED'));
     const ctx: PermissionContext = { platformRoles: req.auth.platformRoles, orgRole: null };
     if (!can(ctx, permission)) return next(new AppError('PERMISSION_DENIED'));
+    next();
+  };
+}
+
+/**
+ * Sensitive administrative actions need a password re-entry on this session within
+ * REAUTH_WINDOW_SECONDS (D-019). Use after an authorization check.
+ */
+export function requireRecentAuth(ctx: AppContext): RequestHandler {
+  return (req, _res, next) => {
+    if (!req.auth) return next(new AppError('AUTH_REQUIRED'));
+    const at = req.auth.reauthenticatedAt;
+    const fresh = at && Date.now() - at.getTime() <= ctx.env.REAUTH_WINDOW_SECONDS * 1000;
+    if (!fresh) return next(new AppError('REAUTHENTICATION_REQUIRED'));
     next();
   };
 }

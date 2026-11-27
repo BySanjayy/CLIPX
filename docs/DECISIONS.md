@@ -125,7 +125,7 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 - **Action:** `npm cache clean --force` and deletion of files older than 1 day in the user Temp folder (excluding Claude's session folder). Free space on C: went from 7.5 GB to 12 GB. No other deletions.
 
 ## D-019 - Phase 1 auth and API parameters (implementation defaults)
-- **Date:** 2026-11-27 - **Status:** PROPOSED (implemented as defaults; user approval requested in the Phase 1 report)
+- **Date:** 2026-11-27 - **Status:** SUPERSEDED by "D-019 ACCEPTED WITH CONDITIONS" in the Phase 2 decisions section below
 - **Context:** MS 11/31/39 require the mechanisms but give no values. The API design doc marked these as decisions needed.
 - **Implemented defaults:**
   - Access token: HS256 JWT, 15 min (`ACCESS_TOKEN_TTL_SECONDS`), HttpOnly SameSite=Lax cookie `clipx_at`; Bearer header accepted for non-browser clients.
@@ -141,12 +141,12 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 - **Approval needed:** Yes. All values are env- or code-configurable.
 
 ## D-020 - Storybook deferred
-- **Date:** 2026-11-27 - **Status:** PROPOSED (needs user decision)
+- **Date:** 2026-11-27 - **Status:** SUPERSEDED (accepted: install in Phase 2, see below)
 - **Context:** MS 5 lists Storybook (REQ-08.22). Disk had ~4.7 GB free after Phase 1 installs; Storybook adds several hundred MB.
 - **Decision:** Not installed in Phase 1. Components are verified through Playwright + axe on real pages. Install at the start of Phase 2 once disk space allows, or drop if the user prefers a design-system page.
 
 ## D-021 - Testcontainers substitute
-- **Date:** 2026-11-27 - **Status:** PROPOSED (needs user sign-off)
+- **Date:** 2026-11-27 - **Status:** SUPERSEDED (accepted with conditions, see below)
 - **Context:** MS 47 names Testcontainers; it needs Docker, which this machine cannot run.
 - **Decision:** Integration tests start a throwaway real PostgreSQL 17 via `embedded-postgres` (`@clipx/database/testing`), or use `TEST_DATABASE_URL` (CI Postgres service). Same real-database guarantee, no Docker.
 
@@ -154,3 +154,60 @@ Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N
 - D-019, D-020, D-021 and the dark-theme values remain **PROPOSED**. Analysis, risks and recommendations: `docs/PHASE2_READINESS.md` section 6. D-019 recommendation changes the rate-limit keys/values and the lockout model before Phase 2 (G-01, G-07); those values need user approval.
 - Branch strategy for Phase 2 is a proposal in `docs/PHASE2_READINESS.md` section 8; no merge has been made.
 
+---
+
+# Phase 2 decisions (user approval 2026-11-27, "CLIPX — PHASE 1 CLOSURE DECISIONS AND EXPLICIT PHASE 2 APPROVAL")
+
+**Approval record:** 2026-11-27 — user approved Phase 2 with the safeguards below; D-019 approved with conditions; D-020 approved; D-021 approved with conditions; dark theme provisionally approved. Values marked *chosen* were left open by the user and set by the implementer; they are recorded here and can be changed by the user.
+
+## D-019 — Auth and API parameters — **ACCEPTED WITH CONDITIONS** (supersedes the PROPOSED entry above)
+- **Approved as implemented:** 15-min access token; rotating refresh tokens, 30-day maximum session; cookie flags (`clipx_at` HttpOnly Lax, `clipx_rt` HttpOnly Strict path `/api/v1/auth`, `clipx_csrf` readable) and CSRF double-submit; Argon2id; password 10–128 chars; enumeration-safe registration (always 202); link lifetimes (verify 24 h, reset 1 h single-use, invitation 7 d); 404 for non-members; the 10 additional error codes.
+- **Approved rate limits (implemented in Phase 2 unit 1):** registration 100/h per IP and 5/h per IP+email; verification 60/h per IP; password reset 5/h per email and 20/h per IP.
+- **Lockout replaced by throttling (chosen values):** no account-wide lock. Failures are counted per (email, client IP) pair in PostgreSQL (`login_throttles`, works across instances). After 5 consecutive failures within 15 min the pair is delayed: 2^(n−5) s, capped at 15 min. A correct password from another IP is never blocked by failures from a different IP. Applies identically to unknown emails (no enumeration). Throttled responses: 429 RATE_LIMITED. Existing per-IP limiter for login kept (20/15 min per IP+email) plus 100/15 min per IP across emails.
+- **Concurrent refresh grace window (chosen):** 10 s. If a used refresh token is presented within 10 s of its rotation and its successor has not been used yet, a fresh successor is issued for the same session and nothing is revoked. Any other reuse (after 10 s, or after the successor was used) still revokes the whole session family.
+- **Administrator sessions (chosen):** users holding a privileged platform role (support_agent, finance_admin, risk_reviewer, platform_admin, super_admin) get a 12-hour maximum session instead of 30 days. Sensitive admin actions (campaign approve/reject/suspend/reinstate, featured placement changes, feature flags/settings) require **recent authentication**: password re-entered via `POST /auth/reauthenticate` within the last 10 minutes on that session, else 403 `REAUTHENTICATION_REQUIRED`.
+- **Client IP trust (critical, production gate):** `trust proxy` is no longer a hop count. `TRUST_PROXY` env lists the only proxies whose forwarding headers are trusted (IPs/CIDRs or proxy-addr keywords `loopback`, `linklocal`, `uniquelocal`); unset = trust none (socket address is the client IP). The API binds to `API_HOST` (default `127.0.0.1`). **Production and staging refuse to boot** unless `TRUST_PROXY` is set and `CLIENT_IP_TOPOLOGY_VERIFIED=true` is set by operations after verifying that the edge overwrites/appends `X-Forwarded-For` with the real socket address (checklist in docs/DEPLOYMENT.md). Current limitation: locally the Next.js rewrite forwards client `X-Forwarded-For` unchanged and adds none, so local IP values are not trustworthy; production deployment stays blocked until the topology is configured and verified.
+
+## D-020 — Storybook — **ACCEPTED**
+Storybook is installed in `packages/ui` during Phase 2; MS §5 requirement preserved.
+
+## D-021 — Local test database — **ACCEPTED WITH CONDITIONS**
+Portable PostgreSQL (`embedded-postgres`) for local development and concurrency tests; container-based tests where Docker exists (CI Postgres 17 service). PostgreSQL 17 is the target. **Limitation:** `embedded-postgres` only publishes `-beta`-tagged versions (pinned `17.12.0-beta.19`); its binaries are third-party repackaged PostgreSQL builds. No Docker-based verification has been run on this machine; CI has never run (no remote).
+
+## D-007a — Dark theme — **PROVISIONAL**
+The dark palette in `packages/ui/src/tokens.css` is an interim implementation. All relevant components and interactive states must pass automated WCAG 2.2 AA checks in dark mode; a **visual contrast review** is still required before it is final. Status stays PROVISIONAL until that review is recorded.
+
+## D-022 — Simulated (sandbox) campaign funding — **ACCEPTED (simulation only)**
+- Funding status is read only through a `FundingGate` interface returning `{ status: 'not_funded' | 'simulated_funded', simulated }`. Production implementation always returns `not_funded` until the real Phase 4 funding is approved and verified.
+- Non-production implementation reads the insert-only `sandbox_funding_records` table (`is_simulated` CHECK true). No ledger, payment, quote or order record is created.
+- Switches: env `SANDBOX_FUNDING_ENABLED` (config refuses it when `APP_ENV=production`) **and** feature flag `sandbox.funding`. Endpoint: `POST /api/v1/campaigns/:id/sandbox-funding` (404 unless both are on; Idempotency-Key required; brand owner/admin).
+- Every simulated amount shows **"Simulated — test only, no money moved"**. Banned wording for simulated funding: "escrow", "held funds", "segregated funds" (copy-lint test).
+
+## D-023 — Simulated platform connection — **ACCEPTED (test stub)**
+`PlatformConnectionCheck` interface. Production returns `not_connected` → join fails closed with `SOCIAL_ACCOUNT_NOT_CONNECTED` until Phase 3. Local/test only: `sandbox_platform_connections` rows (platform + `simulated_connected`), no account name, follower or view counts. Switches: env `SANDBOX_PLATFORM_CONNECTIONS_ENABLED` (refused in production) **and** flag `sandbox.platform_connections`. Missing data never counts as verified (account/follower eligibility checks fail closed).
+
+## D-024 — Background jobs — **ACCEPTED**
+Database polling in the existing worker (`FOR UPDATE SKIP LOCKED`), no Redis/BullMQ in Phase 2. Jobs implement a `JobHandler` interface (name, `runOnce(db, now)`, idempotent) so a queue implementation can replace the scheduler without changing domain services.
+
+## D-025 — File storage and malware scanning — **ACCEPTED WITH PRODUCTION GATE**
+`StorageAdapter` interface; local implementation stores files under `.local/uploads` (git-ignored), never publicly served; downloads only through authorized API routes. `files.scan_status` ∈ `pending | clean | rejected`; only `clean` files are ever served. Local scanner adapter marks files `pending` (no real scanning) unless `UPLOADS_DEV_SCAN_AUTOCLEAN=true` in local/test, which marks them clean explicitly labelled as a dev stub. **Uploads are disabled in production** (`UPLOADS_ENABLED` refused when `APP_ENV=production` until durable storage, access control and scanning are configured and tested).
+
+## D-026 — Admin campaign approval — **ACCEPTED WITH PRODUCTION GATE**
+Permission checks, audit logging, recent-authentication requirement and the approval workflow are built. Administrator 2FA is mandatory before approval workflows run in production: env `ADMIN_APPROVALS_ENABLED` is refused when `APP_ENV=production` until 2FA ships. Reviewer must not be a member of the campaign's organization.
+
+## D-027 — Campaign builder — **ACCEPTED**
+The eight logical MS §15 steps (basic info, content type, reward model, requirements, budget, scheduling, visibility, review & funding) are each validated server-side; UI may group them on fewer screens. State transitions, immutable rule versions and approval requirements remain.
+
+## D-028 — Fees, taxes, commissions, payouts — **ACCEPTED**
+No fee, tax, commission or payout values are invented or seeded. Pricing breakdowns show explicit `unconfigured` states. Any future test-only value must be labelled TEST ONLY and never presented as business terms.
+
+## D-029 — Feature switch naming — **ACCEPTED (chosen convention)**
+- **Environment hard gates** (process level, fail closed): `UPPER_SNAKE`, ending in `_ENABLED` — `REAL_MONEY_ENABLED`, `SANDBOX_FUNDING_ENABLED`, `SANDBOX_PLATFORM_CONNECTIONS_ENABLED`, `UPLOADS_ENABLED`, `ADMIN_APPROVALS_ENABLED`. Simulation gates are refused in production by config validation.
+- **Runtime feature flags** (DB `feature_flags`, all seeded OFF): lowercase `<domain>.<capability>` with snake_case words — `payments.real_money`, `payouts.real_money`, `auth.google`, `auth.phone_otp`, `auth.two_factor`, `sandbox.funding`, `sandbox.platform_connections`, `referrals.rewards`, `placements.paid`, `agency.fee_tiers`, `uploads.enabled`.
+- A capability guarded by both is on only if env gate **and** flag are on. Single source of truth: `packages/config/src/flags.ts`. Supersedes the names in seed.ts (`payments.live`, `payouts.live`, `marketplace.referrals`), DATABASE_SCHEMA §12.5 and PAYMENT_FLOWS §0.
+
+## D-030 — Other Phase 2 values (chosen)
+- Invitation abuse caps: 20 invitations/hour per inviter, 100/day per organization. Organization/brand names placed in emails are stripped of control characters and URL-like text.
+- Outbox retention: unsent email events whose one-time token has expired are failed and redacted; delivered or failed email events are purged after 30 days (retention value subject to legal review, COMPLIANCE_CHECKLIST).
+- Terms acceptance: append-only `legal_acceptances` (document key + version + context). Document versions come from `platform_settings` key `legal.document_versions`; until legal text exists the recorded version is `unpublished-draft`, and production must not launch while any required document is unpublished.
+- Dependency audit: pnpm override `effect` → 3.22.5 (patched) for the Prisma CLI's config loader.

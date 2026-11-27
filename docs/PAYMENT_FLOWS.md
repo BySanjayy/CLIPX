@@ -19,8 +19,8 @@
 ### Feature flags and environment guards (PROPOSED names)
 | Flag / guard | Default | Effect |
 |---|---|---|
-| `payments.live_mode` | `false` in every environment | When false, only sandbox adapter or provider **test** credentials may be used. |
-| `payouts.live_mode` | `false` in every environment | When false, payout submission goes to sandbox/test only. |
+| `payments.real_money` (D-029; plus env `REAL_MONEY_ENABLED`) | `false` in every environment | When false, only sandbox adapter or provider **test** credentials may be used. |
+| `payouts.real_money` (D-029) | `false` in every environment | When false, payout submission goes to sandbox/test only. |
 | `tax.engine_profile` | `SIMULATED_TEST` | Production profile selectable only after approval record exists (MS §46). |
 | Environment guard | — | Dev/staging refuse to boot with live provider credentials (MS §51 "never allow staging or development to accidentally send real payouts"). |
 | Approval record | — | Turning a live flag on requires an audit-logged, maker-checker admin action referencing recorded provider/legal/accounting approvals (COMPLIANCE_CHECKLIST.md). |

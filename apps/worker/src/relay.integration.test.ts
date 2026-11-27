@@ -3,6 +3,9 @@ import { createPrismaClient, type PrismaClient } from '@clipx/database';
 import { startTestDatabase, type TestDatabase } from '@clipx/database/testing';
 import { renderEmail, type EmailMessage, type EmailTransport } from './email';
 import { backoffMs, relayOnce } from './relay';
+import { PollingScheduler } from './jobs';
+import { outboxRetentionJob } from './retention';
+import { safeName } from './email';
 
 let tdb: TestDatabase;
 let db: PrismaClient;
@@ -148,6 +151,67 @@ describe('outbox relay lease safety', () => {
     expect(await relayOnce(db, slow, opts)).toEqual({ done: 1, failed: 0 });
     const row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
     expect(row).toMatchObject({ status: 'processing', lockedBy: 'worker-b' });
+  });
+});
+
+describe('outbox retention job (D-030)', () => {
+  it('fails and redacts unsent emails whose token expired, and purges old delivered rows', async () => {
+    const now = new Date();
+    const stale = await db.outboxEvent.create({
+      data: {
+        topic: 'email.password_reset_requested',
+        aggregateType: 'user',
+        aggregateId: 'r1',
+        payload: { email: 'f@example.com', token: 'expired-token' },
+        availableAt: new Date(now.getTime() + 3_600_000), // backed off, never sent
+        createdAt: new Date(now.getTime() - 2 * 3_600_000), // older than the 1 h reset TTL
+      },
+    });
+    const fresh = await db.outboxEvent.create({
+      data: {
+        topic: 'email.password_reset_requested',
+        aggregateType: 'user',
+        aggregateId: 'r2',
+        payload: { email: 'g@example.com', token: 'fresh-token' },
+        availableAt: new Date(now.getTime() + 3_600_000),
+      },
+    });
+    const old = await db.outboxEvent.create({
+      data: {
+        topic: 'email.verification_requested',
+        aggregateType: 'user',
+        aggregateId: 'r3',
+        payload: { email: 'h@example.com', tokenRedacted: true },
+        status: 'done',
+        createdAt: new Date(now.getTime() - 31 * 86_400_000),
+      },
+    });
+    const scheduler = new PollingScheduler([outboxRetentionJob]);
+    const ran = await scheduler.tick(db, now);
+    expect(ran['outbox-retention']).toBeGreaterThanOrEqual(2);
+    const s1 = await db.outboxEvent.findUniqueOrThrow({ where: { id: stale.id } });
+    expect(s1.status).toBe('failed');
+    expect(JSON.stringify(s1.payload)).not.toContain('expired-token');
+    expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe(
+      'pending',
+    );
+    expect(await db.outboxEvent.findUnique({ where: { id: old.id } })).toBeNull();
+    // Not due again within its interval.
+    expect(await scheduler.tick(db, new Date(now.getTime() + 1000))).toEqual({});
+  });
+});
+
+describe('names placed in emails (D-030)', () => {
+  it.each([
+    ['Masala Box India', 'Masala Box India'],
+    ['Payout pending - verify at evil.example', 'a workspace'],
+    ['Visit https://x.y now', 'a workspace'],
+    ['www.something', 'a workspace'],
+    ['support@corp', 'a workspace'],
+    ['Line\r\nBreak', 'Line Break'],
+    ['', 'a workspace'],
+  ])('%j -> %j', (input, expected) => {
+    expect(safeName(input, 'a workspace')).toBe(expected);
   });
 });
 
