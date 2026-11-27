@@ -78,7 +78,10 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-surface px-6 py-12 text-center">
+    <div
+      data-empty-state=""
+      className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line bg-surface px-6 py-12 text-center"
+    >
       <div className="text-fg-muted" aria-hidden>
         {icon ?? <Inbox className="size-8" />}
       </div>
