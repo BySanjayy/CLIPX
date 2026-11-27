@@ -12,7 +12,7 @@ export const Select = React.forwardRef<
   <select
     ref={ref}
     className={cn(
-      'h-10 w-full rounded-control border border-line-control bg-surface px-3 text-sm text-fg',
+      'h-11 w-full rounded-control border border-line-control bg-surface px-3 text-sm text-fg',
       'disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger',
       className,
     )}
@@ -70,25 +70,35 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-line-control transition-colors disabled:opacity-50',
-        checked ? 'bg-primary' : 'bg-surface-muted',
-      )}
+      // 44×44 px hit area (MS §7) around the smaller visual track.
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span
         aria-hidden
         className={cn(
-          'inline-block size-4 rounded-full bg-surface shadow transition-transform',
-          checked ? 'translate-x-6' : 'translate-x-1',
+          'relative inline-flex h-6 w-11 items-center rounded-full border border-line-control transition-colors',
+          checked ? 'bg-primary' : 'bg-surface-muted',
         )}
-      />
+      >
+        <span
+          className={cn(
+            'inline-block size-4 rounded-full bg-surface shadow transition-transform',
+            checked ? 'translate-x-6' : 'translate-x-1',
+          )}
+        />
+      </span>
     </button>
   );
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
- * Modal dialog on the native <dialog> element: showModal() gives focus trapping,
- * Escape to close and an inert background without a third-party dependency.
+ * Modal dialog on the native <dialog> element: showModal() gives Escape to close and an
+ * inert background without a third-party dependency. Tab and Shift+Tab wrap inside the
+ * dialog (the browser would otherwise move focus to its own toolbar), and focus returns to
+ * the element that opened it when it closes (MS §7, acceptance criterion 29).
  */
 export function Dialog({
   open,
@@ -106,19 +116,48 @@ export function Dialog({
   footer?: React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDialogElement>(null);
+  const opener = React.useRef<HTMLElement | null>(null);
   const titleId = React.useId();
   const descId = React.useId();
   React.useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      const active = document.activeElement;
+      opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      d.showModal();
+    }
     if (!open && d.open) d.close();
+    if (!open && opener.current) {
+      const back = opener.current;
+      opener.current = null;
+      // The opener may have re-rendered; only refocus it while it is still on the page.
+      if (back.isConnected) back.focus();
+    }
   }, [open]);
+  const trapTab = (e: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key !== 'Tab' || !ref.current) return;
+    const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (el) => el.getClientRects().length > 0,
+    );
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !ref.current.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !ref.current.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
+      onKeyDown={trapTab}
       onClose={onClose}
       onCancel={onClose}
       className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-card-lg border border-line bg-surface p-0 text-fg backdrop:bg-black/50"
@@ -202,7 +241,10 @@ export function Breadcrumbs({ items }: { items: { label: string; href?: string }
           <li key={`${it.label}-${i}`} className="flex items-center gap-1">
             {i > 0 && <ChevronRight className="size-3.5" aria-hidden />}
             {it.href && i < items.length - 1 ? (
-              <a href={it.href} className="underline-offset-4 hover:text-fg hover:underline">
+              <a
+                href={it.href}
+                className="inline-flex min-h-11 items-center underline-offset-4 hover:text-fg hover:underline"
+              >
                 {it.label}
               </a>
             ) : (

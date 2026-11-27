@@ -125,7 +125,17 @@ export function ApplicationReview({ campaignId }: { campaignId: string }) {
         </p>
       )}
       {campaign.error && !(campaign.error instanceof ApiError && campaign.error.status === 404) && (
-        <Alert tone="warning">Campaign details could not be loaded.</Alert>
+        <Alert tone="warning">
+          <p>Campaign details could not be loaded.</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className={`${TAP} mt-2`}
+            onClick={() => void campaign.refetch()}
+          >
+            Try again
+          </Button>
+        </Alert>
       )}
 
       <div className="flex max-w-xs flex-col gap-1.5">
@@ -149,7 +159,12 @@ export function ApplicationReview({ campaignId }: { campaignId: string }) {
       </div>
 
       <div aria-busy={apps.isFetching} className="flex flex-col gap-4">
-        {apps.isLoading && <Skeleton className="h-40" />}
+        {apps.isLoading && (
+          <>
+            <span className="sr-only">Loading applications</span>
+            <Skeleton className="h-40" />
+          </>
+        )}
         {apps.error && (
           <LoadError
             what="applications for this campaign"

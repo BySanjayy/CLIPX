@@ -9,7 +9,7 @@ export const Input = React.forwardRef<
   <input
     ref={ref}
     className={cn(
-      'h-10 w-full rounded-control border border-line-control bg-surface px-3 text-sm text-fg placeholder:text-fg-muted',
+      'h-11 w-full rounded-control border border-line-control bg-surface px-3 text-sm text-fg placeholder:text-fg-muted',
       'disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger',
       className,
     )}

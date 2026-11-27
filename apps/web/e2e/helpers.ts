@@ -1,4 +1,4 @@
-import { request as pwRequest, type APIRequestContext } from '@playwright/test';
+import { request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { config } from 'dotenv';
 import pg from 'pg';
 
@@ -37,6 +37,17 @@ export async function apiClient(baseURL = 'http://localhost:3000') {
   const post = (path: string, data: object = {}, headers: Record<string, string> = {}) =>
     ctx.post(`/api/v1${path}`, { data, headers: { 'X-CSRF-Token': csrf, ...headers } });
   return { ctx, post, get: (path: string) => ctx.get(`/api/v1${path}`) };
+}
+
+/**
+ * Signs a browser page in with an API client's session cookies instead of a second
+ * POST /auth/login. The API allows 100 logins and 60 email verifications per IP per window
+ * (D-019) and the whole suite runs from one IP, so specs that are not about logging in use
+ * this. Call `page.context().clearCookies()` first to switch users.
+ */
+export async function useSession(page: Page, c: { ctx: APIRequestContext }) {
+  const { cookies } = await c.ctx.storageState();
+  await page.context().addCookies(cookies);
 }
 
 /** Registers, verifies and logs in a user through the API. */

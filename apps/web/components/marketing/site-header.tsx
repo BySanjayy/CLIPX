@@ -26,7 +26,7 @@ export function SiteHeader() {
                   href={item.href}
                   aria-current={pathname === item.href ? 'page' : undefined}
                   className={cn(
-                    'rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:text-fg',
+                    'inline-flex min-h-11 items-center rounded-control px-3 text-sm font-medium text-fg-secondary hover:text-fg',
                     pathname === item.href && 'text-fg',
                   )}
                 >
@@ -67,7 +67,7 @@ export function SiteHeader() {
               <Link
                 key={item.href}
                 href={item.href}
-                className="rounded-control px-3 py-3 text-base font-medium text-fg hover:bg-surface-muted"
+                className="flex min-h-11 items-center rounded-control px-3 py-2 text-base font-medium text-fg hover:bg-surface-muted"
               >
                 {item.label}
               </Link>

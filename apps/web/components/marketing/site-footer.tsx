@@ -52,10 +52,13 @@ export function SiteFooter() {
         {COLUMNS.map((col) => (
           <nav key={col.title} aria-label={col.title}>
             <h2 className="mb-3 text-sm font-semibold text-fg">{col.title}</h2>
-            <ul className="flex flex-col gap-2">
+            <ul className="flex flex-col">
               {col.links.map(([label, href]) => (
                 <li key={href}>
-                  <Link href={href} className="text-sm text-fg-secondary hover:text-fg">
+                  <Link
+                    href={href}
+                    className="inline-flex min-h-11 min-w-11 items-center text-sm text-fg-secondary hover:text-fg"
+                  >
                     {label}
                   </Link>
                 </li>

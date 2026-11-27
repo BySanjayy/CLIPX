@@ -54,7 +54,15 @@ export type UpdateNotificationPreferencesRequest = z.infer<
 >;
 
 export const notificationPreferencesSchema = z.object({
-  preferences: z.array(z.object({ type: z.string(), inApp: z.boolean(), email: z.boolean() })),
+  preferences: z.array(
+    z.object({
+      type: z.string(),
+      inApp: z.boolean(),
+      email: z.boolean(),
+      /** False for GATED_NOTIFICATION_TYPES: nothing is ever sent and PATCH is refused. */
+      available: z.boolean(),
+    }),
+  ),
   channels: z.object({
     inApp: z.literal('available'),
     email: z.literal('available'),

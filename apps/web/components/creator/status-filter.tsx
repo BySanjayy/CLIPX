@@ -23,7 +23,7 @@ export function StatusFilter<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'min-h-11 rounded-control border px-3 text-sm font-medium',
+            'min-h-11 min-w-11 rounded-control border px-3 text-sm font-medium',
             value === o.value
               ? 'border-primary-ink bg-surface-muted text-fg'
               : 'border-line-control text-fg-secondary hover:bg-surface-muted hover:text-fg',

@@ -19,6 +19,7 @@ import {
   PayoutBadge,
   Select,
   Skeleton,
+  SimulatedBadge,
   Textarea,
   useToast,
 } from '@clipx/ui';
@@ -131,7 +132,10 @@ export function AdminCampaignQueue() {
         </Select>
       </div>
       {q.isLoading ? (
-        <Skeleton className="h-40 w-full" />
+        <div aria-busy="true">
+          <span className="sr-only">Loading the review queue</span>
+          <Skeleton className="h-40 w-full" />
+        </div>
       ) : q.error ? (
         <LoadError what="the review queue" error={q.error} onRetry={() => q.refetch()} />
       ) : rows.length === 0 ? (
@@ -448,11 +452,19 @@ export function AdminCampaignReview({ id }: { id: string }) {
             <p className="mt-1 whitespace-pre-line text-fg-secondary">{c.reviewNote}</p>
           </div>
         )}
-        <p className="text-sm text-fg-secondary">
+        {/* A simulated amount always carries the badge next to it (D-022, criterion 23). */}
+        <p className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
           Funding:{' '}
-          {c.budget.funding.status === 'simulated_funded'
-            ? `${money(c.budget.funding.simulatedAmountMinor) ?? ''} (${c.budget.funding.label})`
-            : 'none recorded'}
+          {c.budget.funding.status === 'simulated_funded' ? (
+            <>
+              <span className="tabular font-medium text-fg">
+                {money(c.budget.funding.simulatedAmountMinor) ?? 'Not available'}
+              </span>
+              <SimulatedBadge label={c.budget.funding.label} />
+            </>
+          ) : (
+            'none recorded'
+          )}
         </p>
       </Card>
 

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  GATED_NOTIFICATION_TYPES,
+  isGatedNotificationType,
   notificationListQuerySchema,
   updateNotificationPreferencesSchema,
   type NotificationDto,
@@ -149,6 +151,8 @@ async function loadPreferences(
       type,
       inApp: byType.get(type)?.inApp ?? true,
       email: byType.get(type)?.email ?? true,
+      // Gated types (criterion 21) have no producer yet: shown, never deliverable or editable.
+      available: !isGatedNotificationType(type),
     })),
     channels: { inApp: 'available', email: 'available', sms: 'feature_gated' },
   };
@@ -172,6 +176,15 @@ export function notificationPreferenceRoutes(ctx: AppContext): Router {
     const known = new Set<string>(NOTIFICATION_TYPES);
     const fields: Record<string, string> = {};
     const seen = new Set<string>();
+    // A gated type is a known feature that is not available yet: 403, not a validation error.
+    const gated = input.preferences.find((p) => isGatedNotificationType(p.type));
+    if (gated) {
+      throw new AppError(
+        'FEATURE_DISABLED',
+        GATED_NOTIFICATION_TYPES[gated.type as NotificationType],
+        { type: gated.type },
+      );
+    }
     input.preferences.forEach((p, i) => {
       if (!known.has(p.type)) fields[`preferences.${i}.type`] = 'Unknown notification type';
       else if (seen.has(p.type)) fields[`preferences.${i}.type`] = 'Listed more than once';

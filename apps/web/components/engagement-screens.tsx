@@ -39,6 +39,18 @@ const human = (s: string) =>
 const when = (iso: string) => `${formatIst(new Date(iso))} IST`;
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
+/** Error state with a retry (acceptance criterion 30): every load failure can be recovered. */
+function RetryAlert({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Alert tone="danger">
+      <p>{message}</p>
+      <Button variant="secondary" size="sm" className="mt-2" onClick={onRetry}>
+        Try again
+      </Button>
+    </Alert>
+  );
+}
+
 /** Header bell with the real unread count (polled every 60 s; MS §41). */
 export function NotificationBell({ href }: { href: string }) {
   const q = useQuery({
@@ -50,7 +62,7 @@ export function NotificationBell({ href }: { href: string }) {
   return (
     <Link
       href={href}
-      className="relative inline-flex size-10 items-center justify-center rounded-control text-fg-secondary hover:bg-surface-muted"
+      className="relative inline-flex size-11 items-center justify-center rounded-control text-fg-secondary hover:bg-surface-muted"
       aria-label={count ? `Notifications, ${count} unread` : 'Notifications'}
     >
       <Bell className="size-5" aria-hidden />
@@ -115,8 +127,15 @@ export function NotificationsScreen() {
           </Button>
         </div>
       </div>
-      {list.isLoading && <Skeleton className="h-32" />}
-      {list.error && <Alert tone="danger">Could not load notifications.</Alert>}
+      {list.isLoading && (
+        <div aria-busy="true" aria-live="polite">
+          <span className="sr-only">Loading notifications…</span>
+          <Skeleton className="h-32" />
+        </div>
+      )}
+      {list.error && (
+        <RetryAlert message="Could not load notifications." onRetry={() => void list.refetch()} />
+      )}
       {list.data?.length === 0 && (
         <EmptyState
           title="No notifications"
@@ -164,6 +183,18 @@ export function NotificationsScreen() {
         <p className="text-sm text-fg-secondary">
           Choose how you hear about each kind of update. SMS is not available yet.
         </p>
+        {prefs.isLoading && (
+          <div aria-busy="true">
+            <span className="sr-only">Loading preferences…</span>
+            <Skeleton className="h-24" />
+          </div>
+        )}
+        {prefs.error && (
+          <RetryAlert
+            message="Could not load your notification preferences."
+            onRetry={() => void prefs.refetch()}
+          />
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Notification preferences</caption>
@@ -183,25 +214,38 @@ export function NotificationsScreen() {
             <tbody className="divide-y divide-line">
               {(prefs.data?.preferences ?? [])
                 .filter((p) => (NOTIFICATION_TYPES as readonly string[]).includes(p.type))
-                .map((p) => (
-                  <tr key={p.type}>
-                    <td className="py-2 pr-4 text-fg">{human(p.type)}</td>
-                    <td className="py-2 pr-4">
-                      <Switch
-                        checked={p.inApp}
-                        label={`${human(p.type)} in app`}
-                        onCheckedChange={(v) => setPref.mutate({ type: p.type, inApp: v })}
-                      />
-                    </td>
-                    <td className="py-2">
-                      <Switch
-                        checked={p.email}
-                        label={`${human(p.type)} by email`}
-                        onCheckedChange={(v) => setPref.mutate({ type: p.type, email: v })}
-                      />
-                    </td>
-                  </tr>
-                ))}
+                .map((p) => {
+                  // Gated types (criterion 21) are shown but cannot be switched on or off.
+                  const gated = p.available === false;
+                  return (
+                    <tr key={p.type} data-gated={gated || undefined}>
+                      <td className="py-2 pr-4 text-fg">
+                        {human(p.type)}
+                        {gated && (
+                          <Badge className="ml-2 border border-line" tone="neutral">
+                            Not available yet
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="py-2 pr-4">
+                        <Switch
+                          checked={gated ? false : p.inApp}
+                          disabled={gated}
+                          label={`${human(p.type)} in app${gated ? ' (not available yet)' : ''}`}
+                          onCheckedChange={(v) => setPref.mutate({ type: p.type, inApp: v })}
+                        />
+                      </td>
+                      <td className="py-2">
+                        <Switch
+                          checked={gated ? false : p.email}
+                          disabled={gated}
+                          label={`${human(p.type)} by email${gated ? ' (not available yet)' : ''}`}
+                          onCheckedChange={(v) => setPref.mutate({ type: p.type, email: v })}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
             </tbody>
           </table>
         </div>
@@ -306,7 +350,18 @@ function TicketList({ basePath }: { basePath: string }) {
         <h2 id="my-tickets" className="mb-3 text-lg font-semibold text-fg">
           Your requests
         </h2>
-        {tickets.isLoading && <Skeleton className="h-24" />}
+        {tickets.isLoading && (
+          <div aria-busy="true">
+            <span className="sr-only">Loading your requests…</span>
+            <Skeleton className="h-24" />
+          </div>
+        )}
+        {tickets.error && (
+          <RetryAlert
+            message="Could not load your support requests."
+            onRetry={() => void tickets.refetch()}
+          />
+        )}
         {tickets.data?.length === 0 && <EmptyState title="No support requests yet" />}
         <ul className="flex flex-col gap-2">
           {tickets.data?.map((t) => (
@@ -351,8 +406,29 @@ function TicketThread({ id, basePath }: { id: string; basePath: string }) {
     mutationFn: () => api(`/support/tickets/${id}/close`, { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ticket', id] }),
   });
-  if (t.isLoading) return <Skeleton className="h-48" />;
-  if (t.error || !t.data) return <Alert tone="danger">This request could not be found.</Alert>;
+  if (t.isLoading) {
+    return (
+      <div aria-busy="true">
+        <span className="sr-only">Loading the request…</span>
+        <Skeleton className="h-48" />
+      </div>
+    );
+  }
+  if (t.error || !t.data) {
+    const missing = t.error instanceof ApiError && t.error.status === 404;
+    return (
+      <div className="flex max-w-3xl flex-col gap-4">
+        <Link href={basePath} className="text-sm text-primary-ink underline">
+          Back to support
+        </Link>
+        {missing || !t.error ? (
+          <Alert tone="danger">This request could not be found.</Alert>
+        ) : (
+          <RetryAlert message="Could not load this request." onRetry={() => void t.refetch()} />
+        )}
+      </div>
+    );
+  }
   const closed = t.data.status === 'CLOSED';
   return (
     <div className="flex max-w-3xl flex-col gap-4">
@@ -424,7 +500,15 @@ export function ReferralsScreen() {
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">Referrals</h1>
-      {r.isLoading && <Skeleton className="h-32" />}
+      {r.isLoading && (
+        <div aria-busy="true">
+          <span className="sr-only">Loading your referral link…</span>
+          <Skeleton className="h-32" />
+        </div>
+      )}
+      {r.error && (
+        <RetryAlert message="Could not load your referral link." onRetry={() => void r.refetch()} />
+      )}
       {r.data && (
         <Card className="flex flex-col gap-4">
           <p className="text-sm text-fg-secondary">

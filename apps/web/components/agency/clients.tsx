@@ -191,7 +191,12 @@ function Clients({ a }: { a: AgencyContext }) {
             </Select>
           </div>
         </div>
-        {list.isLoading && <Skeleton className="h-32" />}
+        {list.isLoading && (
+          <div aria-busy="true">
+            <span className="sr-only">Loading your clients</span>
+            <Skeleton className="h-32" />
+          </div>
+        )}
         {list.error && (
           <LoadError what="your clients" error={list.error} onRetry={() => void list.refetch()} />
         )}

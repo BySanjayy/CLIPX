@@ -161,7 +161,7 @@ export function AppShell({ area, children }: { area: Area; children: React.React
             <label className="hidden items-center gap-2 text-sm text-fg-secondary sm:flex">
               <span className="sr-only">Switch workspace</span>
               <select
-                className="h-9 max-w-48 rounded-control border border-line-control bg-surface px-2 text-sm text-fg"
+                className="h-11 max-w-48 rounded-control border border-line-control bg-surface px-2 text-sm text-fg"
                 value={me.data.activeOrganizationId ?? ''}
                 onChange={(e) => void switchTo(e.target.value || null)}
               >

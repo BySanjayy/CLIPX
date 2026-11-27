@@ -5,7 +5,8 @@ import { Loader2 } from 'lucide-react';
 import { cn } from './cn';
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-control text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress',
+  // min-h-11/min-w-11: every button is at least a 44×44 CSS px target (MS §7, criterion 29).
+  'inline-flex min-w-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress',
   {
     variants: {
       variant: {
@@ -17,10 +18,10 @@ export const buttonVariants = cva(
         link: 'text-primary-ink underline-offset-4 hover:underline',
       },
       size: {
-        sm: 'h-8 px-3',
-        md: 'h-10 px-4',
-        lg: 'h-12 px-6 text-base',
-        icon: 'h-10 w-10',
+        sm: 'min-h-11 px-3',
+        md: 'min-h-11 px-4',
+        lg: 'min-h-12 px-6 text-base',
+        icon: 'size-11',
       },
     },
     defaultVariants: { variant: 'primary', size: 'md' },

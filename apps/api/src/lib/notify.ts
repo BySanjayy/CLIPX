@@ -1,7 +1,11 @@
 import type { Prisma, Tx } from '@clipx/database';
 import { outbox } from './audit';
 
-import { NOTIFICATION_TYPES, type NotificationType } from '@clipx/contracts';
+import {
+  NOTIFICATION_TYPES,
+  isGatedNotificationType,
+  type NotificationType,
+} from '@clipx/contracts';
 
 /** Re-exported for existing imports; the list lives in @clipx/contracts (shared with web). */
 export { NOTIFICATION_TYPES, type NotificationType };
@@ -22,6 +26,8 @@ export interface NotifyInput {
  * honouring the user's preferences. Idempotent by (userId, dedupeKey).
  */
 export async function notify(tx: Tx, input: NotifyInput): Promise<void> {
+  // Gated types (acceptance criterion 21) are never delivered: no row, no email.
+  if (isGatedNotificationType(input.type)) return;
   const pref = await tx.notificationPreference.findUnique({
     where: { userId_type: { userId: input.userId, type: input.type } },
   });

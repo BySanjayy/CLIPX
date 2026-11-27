@@ -126,7 +126,7 @@ export function CampaignListScreen() {
               type="button"
               aria-pressed={status === q.status}
               onClick={() => setStatus(q.status)}
-              className={`${TAP} rounded-control border px-3 text-sm font-medium ${
+              className={`${TAP} min-w-11 rounded-control border px-3 text-sm font-medium ${
                 status === q.status
                   ? 'border-primary bg-surface-muted text-fg'
                   : 'border-line-control bg-surface text-fg-secondary hover:bg-surface-muted'
