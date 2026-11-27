@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 import { apiClient, PASSWORD, uniqueEmail, verifiedUser } from './helpers';
+import { brandOwner, seedActiveCampaign, setFlag, tag } from './seed';
 
 /**
  * Phase 2 acceptance criteria 28 + 29: every Phase 2 screen has no horizontal overflow at the
@@ -168,4 +169,131 @@ test('agency and admin screens: 9 widths, WCAG 2.2 AA', async ({ page }) => {
   await noOverflow(page, adminPages);
   await page.setViewportSize({ width: 1280, height: 900 });
   for (const p of adminPages) await audit(page, p, 'light');
+});
+
+/** Runs `fn` against a node-postgres client (local/test database only). */
+async function sql<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    return await fn(db);
+  } finally {
+    await db.end();
+  }
+}
+
+test.describe
+  .serial('detail and token screens (criteria 28 + 29, remaining Phase 2 routes)', () => {
+  test.beforeAll(async () => setFlag('sandbox.platform_connections', true));
+  test.afterAll(async () => setFlag('sandbox.platform_connections', false));
+
+  test('campaign detail, invitation link, creator campaign, applications review: 9 widths + axe both themes', async ({
+    page,
+  }) => {
+    test.setTimeout(420_000);
+    const owner = await brandOwner('A11y Detail Co');
+    const open = await seedActiveCampaign(owner, `A11y detail ${tag()}`);
+    const priv = await seedActiveCampaign(owner, `A11y private ${tag()}`);
+    await sql((c) =>
+      c.query(`UPDATE campaigns SET visibility = 'PRIVATE' WHERE id = $1`, [priv.id]),
+    );
+    const inv = await owner.c.post(`/campaigns/${priv.id}/invitations`, {
+      type: 'LINK',
+      expiresInDays: 7,
+    });
+    expect(inv.status(), await inv.text()).toBe(201);
+    const token = (await inv.json()).data.token as string;
+
+    // Public detail (the public site is light-only: the root layout sets data-theme="light").
+    await noOverflow(page, [`/campaigns/${open.slug}`]);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await audit(page, `/campaigns/${open.slug}`, 'light');
+
+    const email = uniqueEmail('a11y-member');
+    const creatorApi = await verifiedUser(email);
+    expect(
+      (await creatorApi.post('/sandbox/platform-connections', { platform: 'YOUTUBE' })).status(),
+    ).toBe(201);
+    expect((await creatorApi.post(`/campaigns/${open.id}/join`, {})).status()).toBe(201);
+    await login(page, email);
+    const creatorPages = [`/creator/campaigns/${open.id}`, `/campaign-invitations/${token}`];
+    await noOverflow(page, creatorPages);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await audit(page, creatorPages[0]!, 'dark');
+    await audit(page, creatorPages[1]!, 'light');
+    await setTheme(email, 'light');
+    await audit(page, creatorPages[0]!, 'light');
+
+    await page.context().clearCookies();
+    await login(page, owner.email);
+    const review = `/brand/campaigns/${open.id}/applications`;
+    await noOverflow(page, [review]);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await audit(page, review, 'light');
+    await setTheme(owner.email, 'dark');
+    await audit(page, review, 'dark');
+  });
+
+  test('agency client detail, analytics, team, settings and admin campaign detail: 9 widths + axe light and dark', async ({
+    page,
+  }) => {
+    test.setTimeout(420_000);
+    const owner = await brandOwner('A11y Client Co');
+    const campaign = await seedActiveCampaign(owner, `A11y admin ${tag()}`);
+    const agencyEmail = uniqueEmail('a11y-agency2');
+    const agency = await verifiedUser(agencyEmail, {
+      intent: 'agency',
+      organizationName: 'A11y Agency Two',
+    });
+    const agencyOrg = (await (await agency.get('/organizations')).json()).data[0].id as string;
+    const relId = await sql(async (c) => {
+      const r = await c.query<{ id: string }>(
+        `INSERT INTO agency_clients (id, agency_org_id, client_org_id, status, accepted_at)
+         VALUES (gen_random_uuid(), $1, $2, 'active', now()) RETURNING id`,
+        [agencyOrg, owner.orgId],
+      );
+      return r.rows[0]!.id;
+    });
+    await login(page, agencyEmail);
+    const agencyPages = [
+      `/agency/clients/${relId}`,
+      '/agency/analytics',
+      '/agency/team',
+      '/agency/settings',
+    ];
+    await noOverflow(page, agencyPages);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    for (const p of agencyPages) await audit(page, p, 'light');
+    await setTheme(agencyEmail, 'dark');
+    for (const p of [
+      ...agencyPages,
+      '/agency',
+      '/agency/clients',
+      '/agency/campaigns',
+      '/agency/reports',
+    ]) {
+      await audit(page, p, 'dark');
+    }
+
+    const adminEmail = uniqueEmail('a11y-admin2');
+    await verifiedUser(adminEmail);
+    await grantRole(adminEmail, 'platform_admin');
+    await page.context().clearCookies();
+    await login(page, adminEmail);
+    const adminDetail = `/admin/campaigns/${campaign.id}`;
+    await noOverflow(page, [adminDetail]);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await audit(page, adminDetail, 'light');
+    await setTheme(adminEmail, 'dark');
+    for (const p of [
+      adminDetail,
+      '/admin',
+      '/admin/campaigns',
+      '/admin/featured',
+      '/admin/categories',
+      '/admin/support',
+    ]) {
+      await audit(page, p, 'dark');
+    }
+  });
 });
