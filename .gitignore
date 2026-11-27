@@ -1,0 +1,52 @@
+# --- Dependencies ---
+node_modules/
+.pnpm-store/
+
+# --- Environment and secrets (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+.claude/settings.local.json
+
+# --- Build output ---
+dist/
+build/
+out/
+.next/
+.turbo/
+storybook-static/
+*.tsbuildinfo
+
+# --- Test output ---
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# --- Logs ---
+*.log
+npm-debug.log*
+pnpm-debug.log*
+logs/
+
+# --- Local data / Docker volumes ---
+.data/
+*.sqlite
+*.db
+dump.rdb
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

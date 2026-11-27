@@ -1,0 +1,17 @@
+# Normalize text files to LF in repo and working tree (overrides core.autocrlf)
+* text=auto eol=lf
+
+# Authoritative specification files: store byte-for-byte, never convert
+docs/source/** -text
+docs/MASTER_SPECIFICATION.md -text
+docs/MASTER_EXECUTION_PROMPT.md -text
+
+# Binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary

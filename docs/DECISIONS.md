@@ -1,0 +1,107 @@
+# CLIPX — Decision Log
+
+Format: each decision has an ID, date, status, context, decision, rationale, and whether user/production approval is needed.
+
+Statuses: `PROPOSED` (awaiting user review) · `ACCEPTED` (user approved or purely procedural) · `SUPERSEDED`.
+
+**Approval record:** 2026-11-27 — user approved Git initialization and D-003 through D-011 "with the conditions and clarifications listed in the audit"; acknowledged D-008; D-013 remains subject to business and legal approval.
+
+Spec references use `MS §N` = `docs/MASTER_SPECIFICATION.md` section N, `DS §N` = the embedded design specification appended at the end of the master spec (its numbering is preserved in the PDF), `EP §N` = `docs/MASTER_EXECUTION_PROMPT.md` section N.
+
+---
+
+## D-001 — Location of authoritative specification files
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (procedural, reversible)
+- **Context:** User supplied files in `docs/source/`. EP §2 and the session-safety rules require `docs/MASTER_SPECIFICATION.md` and `docs/MASTER_EXECUTION_PROMPT.md`.
+- **Decision:** Copied (not moved) both files to `docs/`. Originals kept untouched in `docs/source/`. Byte-identical, verified by SHA-256:
+  - `MASTER_SPECIFICATION.md` — `da4e43bbd5b12c822232d54c6f27013e7f0302e062ce0353b7c26a9e0d3cb821`
+  - `MASTER_EXECUTION_PROMPT.md` — `8eafeaa3729fc4e2ac8e0ab4f847f07dffec0c44db371af8148d2f8ae3ed744e`
+  - `CLIPX_ORIGINAL_SPECIFICATION.pdf.pdf` — `c04cd08b4d83f32421b95b6df3fcda413b9dec93b5a2fe2f6e687878e956086a`
+- **Rationale:** Satisfies required paths without destroying user-provided originals.
+- **Approval needed:** No. User may delete one copy later if preferred.
+
+## D-002 — Markdown spec has PDF-conversion artifacts; PDF used to resolve numbering
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (procedural)
+- **Context:** `MASTER_SPECIFICATION.md` was converted from the PDF. Conversion inserted stray `##` prefixes and dropped list numbering (e.g. `## 26. Analytics.` among bullets, design-spec section numbers missing). Text comparison (`pdftotext`) shows same content and same ending.
+- **Decision:** Do not edit the master spec (EP §2 rule 2). Treat MD as authoritative text; consult the PDF when numbering or list structure is ambiguous. Feature matrix uses MD section numbers `§1–§56` and design-spec section numbers from the PDF (`DS §1–§14`).
+- **Approval needed:** No.
+
+## D-003 — Phase mapping: spec's 9-phase roadmap vs execution prompt's 4 phases
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27
+- **Context:** MS §53 defines Phases 0–8. EP §4 mandates exactly four phases that group them and controls order + approval gates.
+- **Decision:** EP controls. Mapping:
+  | EP phase | MS §53 phases included |
+  |---|---|
+  | Phase 1 — Foundation | Phase 0 (planning docs) + Phase 1 (monorepo, DB, auth, authz, orgs, design system, public site, shells, CI) |
+  | Phase 2 — Marketplace | Phase 2 (discover, details, creation, joining, applications, bookmarks, dashboards) + Phase 7 marketplace items (agencies, referrals, leaderboards, premium placements, support) |
+  | Phase 3 — Integrations/rewards/ledger | Phase 3 (social, submission, review, snapshots, workers) + Phase 4 (reward engines, budget, ledger, settlement, reconciliation) + fraud foundations from Phase 6 + analytics from Phase 7 |
+  | Phase 4 — Payments/production | Phase 5 (funding, checkout, webhooks, wallet, KYC, payouts, refunds, invoices) + Phase 6 (fraud ops, holds, disputes, admin approvals, revenue, monitoring, audit) + Phase 8 (hardening) |
+- **Note / conflict:** MS §44 says extended features should come "after the core earning and payment system is reliable", but EP §4 puts agencies/referrals/leaderboards/premium placements in Phase 2. Proposed resolution: build their non-financial parts in Phase 2; any part that moves money (referral rewards, agency fee tiers, paid placements, subscriptions) stays `FEATURE_GATED` until Phase 3/4 ledger + payments exist.
+- **Approval needed:** Yes — user to confirm mapping.
+
+## D-004 — Brand palette conflict (emerald vs reference orange)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27 (emerald)
+- **Context:** MS §7 defines an emerald primary palette (`--primary #047857`, gold for rewards). The embedded design spec (DS §3) documents the reference site's orange palette (`#FF6207`), and DS §13 says not to ship their orange-on-white combination and to pick preset B, C or D. Preset D is Emerald (`#10B981`).
+- **Decision (proposed):** Use MS §7 emerald tokens as the CLIPX palette (matches DS preset D direction and avoids copying reference identity). Adopt DS §3 *token architecture* (semantic CSS variables, light/dark themes, payout-model colors, color-mix tints). Payout-model colors from DS §3.2 kept but "Retainer = brand color" changes to emerald → conflicts with Per-post green `#22C55E`. Proposed: Retainer = reward gold `#D4A843`, Per post = green, CPM = blue `#2F5BEA`, Pool = purple `#8B5CF6`; verify contrast and distinctness in Phase 1.
+- **Approval needed:** Yes (brand decision).
+
+## D-005 — Route naming conflict
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27
+- **Context:** MS §9 sitemap uses `/creator/*`, `/brand/*`, `/agency/*`, `/admin/*`, `/blog/[slug]`. DS §11 proposed route map uses `/c/*`, `/b/*`, `/articles/[slug]`, plus `/c/drafts` and `/c/partner`.
+- **Decision (proposed):** MS §9 is authoritative. Use MS §9 routes. DS-only concepts mapped: drafts → `/creator/submissions?tab=drafts` (or added `/creator/drafts` if user wants); partners → `/creator/referrals`; articles → `/blog/[slug]` and `/resources`.
+- **Approval needed:** Yes, lightweight.
+
+## D-006 — Breakpoints, spacing base, container width
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27
+- **Context:** MS §7: 4px spacing, ~1280px marketing container, test widths 320–1920. DS §5/§10: 8px base, ~1200px container, breakpoints 640/1024/1280.
+- **Decision (proposed):** 4px spacing scale (8px rhythm is a subset). Container 1280px max (content ≈1200px inside padding). Layout breakpoints: Tailwind `sm 640 / md 768 / lg 1024 / xl 1280 / 2xl 1440`; all nine MS §7 widths are mandatory *test viewports* in Playwright visual/responsive checks.
+- **Approval needed:** No unless user objects.
+
+## D-007 — Theme strategy
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27
+- **Context:** DS §2/§11: light marketing site, dark creator app by default, theme switch. MS §7 is silent on dark mode.
+- **Decision (proposed):** Implement light + dark token sets from day one; marketing defaults light, creator app defaults dark, brand/admin default light; user override persisted per account (not only localStorage). WCAG AA contrast checked in both themes.
+- **Approval needed:** Yes, lightweight.
+
+## D-008 — Reference materials unavailable
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (limitation record) — acknowledged by user 2026-11-27
+- **Context:** MS §2 requires analysis of a screen recording, a technical research document, contentrewards.com, its discover page and help center.
+- **Facts:** No screen recording and no separate technical research document exist in the repository. The embedded design spec (DS) is a written analysis of the recording made by a third party; it is secondary evidence, not the recording. Reference websites have not been inspected in this session.
+- **Decision:** `REFERENCE_ANALYSIS.md` will be built from DS with every item tagged by evidence class, and items needing the recording marked `BLOCKED`. Public reference pages may be inspected in Phase 1 only for structure (never copying code, copy, assets). Authenticated screens will not be claimed as inspected.
+- **Approval needed:** User may supply the recording/research document.
+
+## D-009 — Git initialization
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27; executed (see below)
+- **Context:** `C:\Users\SEC\Desktop\Claude\Clipx` is not a Git repository. Session rules require approval before `git init`.
+- **Proposal:** `git init -b main` at `Clipx/`, add `.gitignore` (node_modules, .env*, build output, OS files; `!.env.example`), first commit = docs setup only on `main`, then branch `feat/clipx-foundation` for Phase 1. No remote, no push.
+- **Open question:** whether to commit the 400 KB PDF (recommended: yes, it is source of truth) and both copies of the spec files.
+
+## D-010 — Repository root
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27
+- **Context:** MS §6 shows a `clipx/` root. Current folder is `Clipx/`.
+- **Decision (proposed):** Treat existing `Clipx/` as the monorepo root (no nested `clipx/` folder). Package scope `@clipx/*`.
+- **Approval needed:** No unless user objects.
+
+## D-011 — Package manager and monorepo tooling (to confirm in Phase 1)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED — user approved 2026-11-27 (pnpm install deferred to Phase 1)
+- **Context:** MS §5/§6 mandate monorepo, pinned deps, committed lockfile, but name no package manager. Node v22.18.0 available locally.
+- **Decision (proposed):** pnpm workspaces + Turborepo; Node 22 LTS pinned via `.nvmrc` / `engines`. Exact versions chosen and pinned at Phase 1 start.
+- **Approval needed:** No unless user objects. Requires pnpm install (via corepack).
+
+## D-012 — Money representation
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (direct from MS §22, §35)
+- **Decision:** INR stored as integer paise (`BIGINT` in Postgres, `bigint` in TS), serialized as decimal strings in JSON (`"5000000"`). No floating point anywhere in financial paths. Intermediate CPM math uses integer arithmetic with cumulative-entitlement-minus-prior-allocation (MS §22.1).
+
+## D-013 — Commercial defaults are test-only
+- **Date:** 2026-11-27 · **Status:** ACCEPTED as test-only rule (MS §23, §46) — production values remain subject to business + legal approval
+- **Decision:** Fee %, minimums, windows, holds from MS §23 seeded as *versioned, configurable, test* settings. GST/TDS never hardcoded; tax engine configurable with an explicitly labeled simulated test profile. Production real-money flows disabled by feature flag until provider, legal, and accounting approvals are recorded.
+- **Approval needed:** Production values need business/legal approval (Phase 4).
+
+## D-014 — Line-ending policy (`.gitattributes`)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (procedural, part of approved git setup)
+- **Context:** Global git config on this machine has `core.autocrlf=true`, which could convert LF→CRLF on checkout and change the bytes (and SHA-256) of the authoritative spec files. All current docs are LF.
+- **Decision:** `.gitattributes` sets `* text=auto eol=lf`; `docs/source/**`, `docs/MASTER_SPECIFICATION.md`, `docs/MASTER_EXECUTION_PROMPT.md` are `-text` (stored and checked out byte-for-byte); images/fonts/PDF `binary`.
+- **Verification:** `git check-attr` confirmed `text: unset` for spec files, `binary: set` for the PDF.
+
+## D-009 execution record
+- 2026-11-27: `git init -b main` in `C:\Users\SEC\Desktop\Claude\Clipx`. Commit author = existing global git identity on this machine (not changed by Claude). No remote configured, nothing pushed. `.gitignore` verified with `git check-ignore` (env files, keys, node_modules, build/test output ignored; `.env.example` tracked).
