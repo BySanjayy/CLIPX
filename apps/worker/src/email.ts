@@ -79,7 +79,7 @@ export function renderEmail(topic: string, payload: Payload, webOrigin: string, 
       return {
         to,
         subject: `You're invited to join ${str(payload, 'organizationName')} on ${BRAND.name}`,
-        text: `You have been invited to join ${str(payload, 'organizationName')} as ${str(payload, 'role').replace(/_/g, ' ')}.\nAccept: ${webOrigin}/invitations/${encodeURIComponent(str(payload, 'token'))}\n\nThis invitation expires in 7 days.`,
+        text: `You have been invited to join ${str(payload, 'organizationName')} as ${str(payload, 'role').replace(/_/g, ' ')}.\nAccept: ${webOrigin}/invite/${encodeURIComponent(str(payload, 'token'))}\n\nThis invitation expires in 7 days.`,
       };
     default:
       return null;

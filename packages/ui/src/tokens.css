@@ -1,0 +1,129 @@
+/*
+ * CLIPX design tokens (MS §7, D-004, D-007, docs/DESIGN_SYSTEM.md).
+ * Light values are MS §7 exact. Dark values are PROPOSED (MS §7 defines none) and
+ * need design sign-off. Themes switch via [data-theme] on any ancestor element.
+ */
+:root,
+[data-theme='light'] {
+  --primary: #047857;
+  --primary-hover: #065f46;
+  --primary-light: #d1fae5;
+  --primary-ink: #047857; /* text/link/focus colour on this theme */
+  --on-primary: #ffffff;
+  --forest: #102d25;
+  --growth: #34d399;
+  --reward-gold: #d4a843;
+  --background: #f7f9fc;
+  --surface: #ffffff;
+  --surface-muted: #f1f5f9;
+  --text-primary: #101828;
+  --text-secondary: #475467;
+  --text-muted: #667085;
+  --border: #e2e8f0; /* decorative only: 1.23:1 */
+  --border-control: #667085; /* inputs/controls: meets WCAG 1.4.11 3:1 */
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --danger-fill: #dc2626; /* white text 4.83:1 */
+  --information: #2563eb;
+  /* Payout models (D-004). Fill colours; always pair with a text label. */
+  --payout-cpm: #2f5bea;
+  --payout-retainer: #d4a843;
+  --payout-per-post: #22c55e;
+  --payout-pool: #8b5cf6;
+  --payout-pool-ink: #6d28d9; /* darker ink where pool colour is used as text */
+  --focus-ring: #047857;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --primary: #047857;
+  --primary-hover: #059669;
+  --primary-light: #0b3b2e;
+  --primary-ink: #34d399;
+  --on-primary: #ffffff;
+  --forest: #102d25;
+  --growth: #34d399;
+  --reward-gold: #d4a843;
+  --background: #0f1412;
+  --surface: #161c1a;
+  --surface-muted: #1d2421;
+  --text-primary: #f1f5f4;
+  --text-secondary: #b4beba;
+  --text-muted: #8a9691;
+  --border: #2a3330;
+  --border-control: #8a9691;
+  --success: #4ade80; /* PROPOSED: distinct from per-post #22C55E */
+  --warning: #fbbf24;
+  --danger: #ef4444; /* text on dark */
+  --danger-fill: #b91c1c; /* white text 6.47:1; #ef4444 fill fails at 3.76:1 */
+  --information: #60a5fa; /* PROPOSED: #2563EB fails on dark */
+  --payout-cpm: #5b7ff0;
+  --payout-retainer: #d4a843;
+  --payout-per-post: #22c55e;
+  --payout-pool: #a78bfa;
+  --payout-pool-ink: #c4b5fd;
+  --focus-ring: #34d399;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-light: var(--primary-light);
+  --color-primary-ink: var(--primary-ink);
+  --color-on-primary: var(--on-primary);
+  --color-forest: var(--forest);
+  --color-growth: var(--growth);
+  --color-gold: var(--reward-gold);
+  --color-bg: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+  --color-line: var(--border);
+  --color-line-control: var(--border-control);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-danger-fill: var(--danger-fill);
+  --color-info: var(--information);
+  --color-payout-cpm: var(--payout-cpm);
+  --color-payout-retainer: var(--payout-retainer);
+  --color-payout-per-post: var(--payout-per-post);
+  --color-payout-pool: var(--payout-pool);
+  --color-payout-pool-ink: var(--payout-pool-ink);
+  --color-focus: var(--focus-ring);
+
+  --radius-control: 0.5rem; /* inputs 8px (MS §7: 8-10px) */
+  --radius-card: 0.75rem; /* cards 12px (MS §7: 12-16px) */
+  --radius-card-lg: 1rem; /* 16px */
+
+  --spacing-sidebar: 15.5rem; /* 248px */
+  --spacing-sidebar-collapsed: 4.5rem; /* 72px */
+  --spacing-header: 4rem; /* 64px */
+  --container-page: 80rem; /* 1280px */
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
