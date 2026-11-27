@@ -147,7 +147,7 @@ test('brand builds a campaign in eight steps, admin approves, brand funds (simul
   await edit(() => page.getByLabel('Reward budget (₹)').fill('50000'));
   const pricing = page.getByRole('region', { name: 'Pricing estimate' });
   await expect(pricing.getByText('₹50,000.00')).toBeVisible();
-  await expect(pricing.getByText('Not configured yet')).toHaveCount(4);
+  await expect(pricing.getByText('Not configured yet', { exact: true })).toHaveCount(4);
   await nextStep();
 
   // ── Step 6: schedule (IST) ──

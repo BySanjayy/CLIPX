@@ -130,7 +130,10 @@ export function NotificationsScreen() {
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2 font-medium text-fg">
                   {!n.readAt && (
-                    <span className="size-2 rounded-full bg-primary" aria-label="Unread" />
+                    <>
+                      <span className="size-2 rounded-full bg-primary" aria-hidden />
+                      <span className="sr-only">Unread: </span>
+                    </>
                   )}
                   {n.title}
                 </p>
