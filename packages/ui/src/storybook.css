@@ -1,0 +1,13 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+@source './';
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+[data-theme] {
+  background-color: var(--background);
+  color: var(--text-primary);
+}

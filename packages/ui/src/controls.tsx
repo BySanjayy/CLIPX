@@ -137,7 +137,7 @@ export function Dialog({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-control p-1 text-fg-secondary hover:bg-surface-muted"
+          className="inline-flex size-11 items-center justify-center rounded-control text-fg-secondary hover:bg-surface-muted"
           aria-label="Close dialog"
         >
           <X className="size-5" aria-hidden />
@@ -232,7 +232,7 @@ export function CursorPagination({
   label?: string;
 }) {
   const cls =
-    'inline-flex h-10 items-center gap-1 rounded-control border border-line-control px-3 text-sm font-medium text-fg hover:bg-surface-muted disabled:opacity-50';
+    'inline-flex min-h-11 items-center gap-1 rounded-control border border-line-control px-4 text-sm font-medium text-fg hover:bg-surface-muted disabled:opacity-50';
   return (
     <nav aria-label={label} className="flex items-center justify-between gap-2">
       <button type="button" className={cls} onClick={onPrevious} disabled={!hasPrevious}>
