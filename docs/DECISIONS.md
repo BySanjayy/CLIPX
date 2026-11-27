@@ -224,3 +224,19 @@ No fee, tax, commission or payout values are invented or seeded. Pricing breakdo
 - **Notification types added beyond MS §41:** `campaign_review_decision`, `campaign_invitation`, `agency_client_invitation`. Email copies of notifications never include financial detail.
 - **Platforms enabled for joining/campaigns:** YouTube and Instagram only (TikTok, Facebook, X disabled for the India launch, REQ-18.04).
 - **Uploads:** PNG, JPEG, WebP, PDF, MP4 by file signature; 10 MB limit; served only when `scan_status = clean`, as attachments with `Cache-Control: private, no-store`.
+
+## D-032 — Phase 2 workstream and security-review choices (chosen)
+- **Date:** 2026-11-27 · **Status:** ACCEPTED (implementer choice under the Phase 2 approval; user may change)
+- **Campaign owners:** only `brand` organizations own campaigns; agencies act on a client's campaigns through D-031 delegation, never as owners.
+- **Applications on paused campaigns:** PENDING applications expire when the campaign stops accepting (PAUSED, SUBMISSIONS_CLOSED, SETTLING and later) or passes `expiresAt` (worker `campaign-expiration`).
+- **Support ticket transitions:** OPEN → PENDING_USER | ESCALATED | RESOLVED | CLOSED; PENDING_USER → OPEN | ESCALATED | RESOLVED | CLOSED; ESCALATED → PENDING_USER | RESOLVED | CLOSED; RESOLVED → OPEN | PENDING_USER | ESCALATED | CLOSED; CLOSED is final (the requester opens a new ticket). Internal notes are filtered in the query, never in the client.
+- **Referral attribution:** one claim per account, only within 7 days of registration (`REFERRAL_CLAIM_WINDOW_DAYS`), never your own code, re-claiming the same code is idempotent; codes are 8 CSPRNG characters. Rewards stay FEATURE_GATED (`referrals.rewards`).
+- **Onboarding:** `onboarding_step` is the furthest valid step; a step counts only while its data is still valid; step 3 (social connections) is skippable until Phase 3; terms are recorded at step 1 only if none are on record.
+- **Brand-facing identities (security review F2/F3):** platform staff appear in brand activity feeds as "Platform team" with no id (like support replies); campaign activity snapshots (before/after/metadata) only for direct members with `org:update`; brand-facing creator names are the public profile name or handle, never the private account name.
+- **Files (F4):** a campaign may reference only files of its own organization or the acting user's personal files; uploading into an organization's storage needs `campaign:update` or `org:brands:manage`; a delegated agency reads only organization files already used on that client's campaigns.
+- **Private-campaign invitations (F1/F6):** visibility through an assigned invitation requires `status = PENDING` and `expires_at > now()`; a new worker job `campaign-invitation-expiry` (every 5 min) marks expired rows; leaving PRIVATE revokes pending invitations, and an invitation join is refused unless the campaign is PRIVATE.
+- **Conflict of interest (F10):** platform reviewers and staff who feature campaigns must have no tie to the organization: direct membership in any role, or membership in any agency with an active or invited relationship.
+- **Refresh grace (F14, refines D-019):** at most one grace sibling per rotated refresh token; any further replay within the 10 s window is treated as reuse and revokes the session.
+- **Input bounds (F7/F9):** money strings are limited to int64 paise and `expectedVersion` to int4, so overflow is a 400 `VALIDATION_FAILED`, never a 500.
+- **Not changed, put to the user:** assets can still change after approval while the campaign runs (F5); slugs are globally unique and the suffix can hint that a title exists (F12); brand PATCH has no optimistic concurrency (F13).
+

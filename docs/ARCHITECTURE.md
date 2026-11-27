@@ -1,26 +1,28 @@
 # CLIPX — Architecture
 
-> **Implementation status (2026-11-27, end of Phase 1 work):** foundation only. The table below lists what exists with its evidence; everything else in this document is still the *target* architecture from `MASTER_SPECIFICATION.md`. Documents are not proof that anything works; code + tests are.
+> **Implementation status (2026-11-27, end of Phase 2 work):** foundation (Phase 1) plus the non-financial marketplace (Phase 2). The table lists what exists with its evidence; everything else in this document is still the *target* architecture from `MASTER_SPECIFICATION.md`. Documents are not proof that anything works; code + tests are.
 
 ## 1. Implemented components
 
 | Component | Path | Status | Evidence |
 |---|---|---|---|
-| Monorepo (pnpm 10 + Turborepo, TS strict) | root | VERIFIED | `pnpm turbo run lint typecheck test build`: 43/43 tasks pass |
-| Shared contracts (Zod, envelopes, error codes, RBAC catalog) | `packages/contracts` | VERIFIED | 9 unit tests |
-| Config (fail-fast env, real-money guard) | `packages/config` | VERIFIED | 5 unit tests |
+| Monorepo (pnpm 10 + Turborepo, TS strict) | root | VERIFIED | `pnpm turbo run lint typecheck test build` green (see DEVELOPMENT_PROGRESS) |
+| Shared contracts (Zod, envelopes, error codes, RBAC, campaign state machine, reward-rule schemas, notification types) | `packages/contracts` | VERIFIED | 10 unit tests + exercised by every API test |
+| Config (fail-fast env, real-money guard, D-029 switches, client-IP production gate) | `packages/config` | VERIFIED | 12 unit tests |
 | Money/ids utilities (integer paise, INR format) | `packages/utilities` | VERIFIED | 22 unit tests |
 | Auth primitives (Argon2id, JWT, `can()`, maker-checker) | `packages/auth` | VERIFIED | 8 unit tests |
-| Database foundation (Prisma 7, migration, constraints, triggers, seed) | `packages/database` | VERIFIED | 8 integration tests on real PostgreSQL 17 |
-| REST API: envelopes, CSRF, auth, sessions, me, workspaces, orgs, invitations, idempotency, audit, outbox, rate limits, health | `apps/api` | VERIFIED (scope listed) | 19 integration tests (supertest + real PostgreSQL) |
-| Worker: transactional outbox email relay | `apps/worker` | VERIFIED | 6 integration tests |
-| Design tokens + UI components | `packages/ui` | IMPLEMENTED (no Storybook) | exercised by e2e + axe |
-| Web: public site, auth screens, creator/brand/admin shells | `apps/web` | VERIFIED (scope listed) | 19 Playwright tests: 9 viewports, axe WCAG 2.1 AA, signup-to-logout flow |
-| Docker Compose (Postgres, Redis, MinIO, Mailpit) | `docker-compose.yml` | UNVERIFIED | not runnable on dev machine (D-015) |
+| Database (Prisma 7, 3 migrations, CHECKs, append-only triggers, partial unique indexes, seed with flags + 16 categories) | `packages/database` | VERIFIED | 15 integration tests on real PostgreSQL 17 |
+| Integrations behind interfaces: FundingGate (unfunded / sandbox), PlatformConnectionCheck (unavailable / sandbox), StorageAdapter (local private) + MalwareScanner (none / dev autoclean) | `packages/integrations` | VERIFIED (local/test only) | 7 unit tests; production uses the fail-closed implementations |
+| REST API Phase 1 (envelopes, CSRF, auth + throttling + refresh grace + re-auth, sessions, me, workspaces, orgs, invitations, idempotency, audit, outbox, rate limits, health) | `apps/api` | VERIFIED (scope listed) | api.integration.test.ts |
+| REST API Phase 2: campaigns (builder, lifecycle, rule versions, assets, sandbox funding, admin review), marketplace (discovery, joining, applications, invitations, bookmarks, featured, categories), creators (onboarding, profiles, dashboards, org brands, agencies, saved lists), engagement (notifications, preferences, support, referrals, leaderboard), files | `apps/api/src/modules/*` | VERIFIED (scope listed) | 199 API tests incl. security-review.integration.test.ts |
+| Worker: outbox email relay, outbox retention, campaign scheduling, campaign expiration, campaign-invitation expiry, notification email (PollingScheduler, D-024) | `apps/worker` | VERIFIED | 33 integration tests |
+| Design tokens + UI components (Select, Textarea, Checkbox, Switch, Dialog, Toast, Breadcrumbs, CursorPagination, DataTable, StatTile, Progress, SimulatedBadge, ...) + Storybook 10 | `packages/ui` | IMPLEMENTED (Storybook static build OK; not every component has a story) | exercised by e2e + axe |
+| Web: public site, auth, creator / brand / agency / admin areas incl. discover, detail, builder, applications, onboarding, notifications, support, referrals | `apps/web` | VERIFIED (scope listed) | 40 Playwright tests: every Phase 2 screen at 9 widths, axe WCAG 2.2 AA light + dark, creator and applicant-review journeys |
+| Docker Compose (Postgres, Redis, MinIO, Mailpit) | `docker-compose.yml` | UNVERIFIED | not runnable on dev machine (D-015); never executed |
 | CI (GitHub Actions) | `.github/workflows/ci.yml` | UNVERIFIED | never executed; no remote |
-| Redis, BullMQ, S3, SES, Sentry, payments, social APIs, ledger, rewards, fraud | - | NOT_STARTED | Phases 3-4 |
+| Redis, BullMQ, S3, SES, Sentry, payments, real social APIs, ledger, rewards, payouts, fraud, admin 2FA | - | NOT_STARTED | Phases 3-4 (admin 2FA is a production gate, D-026) |
 
-Phase 1 runtime as built: browser -> Next.js (:3000, rewrites `/api/v1/*`) -> Express API (:4000) -> PostgreSQL. Worker polls `outbox_events` (FOR UPDATE SKIP LOCKED) and sends email (file transport locally, SMTP otherwise). Auth: 15-minute HS256 access JWT in HttpOnly `clipx_at` cookie; opaque rotating refresh token (SHA-256 stored) in HttpOnly SameSite=Strict `clipx_rt` cookie scoped to `/api/v1/auth`; session row checked per request; CSRF double-submit (`clipx_csrf` cookie + `X-CSRF-Token`).
+Runtime as built (Phases 1-2): browser -> Next.js (:3000, rewrites `/api/v1/*`) -> Express API (:4000) -> PostgreSQL. Worker runs a PollingScheduler (D-024) for scheduling/expiration/retention jobs and polls `outbox_events` (FOR UPDATE SKIP LOCKED) to send email (file transport locally, SMTP otherwise). Auth: 15-minute HS256 access JWT in HttpOnly `clipx_at` cookie; opaque rotating refresh token (SHA-256 stored) in HttpOnly SameSite=Strict `clipx_rt` cookie scoped to `/api/v1/auth`; session row checked per request; CSRF double-submit (`clipx_csrf` cookie + `X-CSRF-Token`).
 
 ## 2. Architectural style
 
