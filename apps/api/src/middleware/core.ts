@@ -32,7 +32,9 @@ export function csrf(ctx: AppContext): RequestHandler {
       res.locals.csrfMinted = true;
     }
     if (SAFE_METHODS.has(req.method)) return next();
-    const hasAmbientCredentials = Object.keys(req.cookies ?? {}).some((k) => k.startsWith('clipx_') && k !== CSRF_COOKIE);
+    const hasAmbientCredentials = Object.keys(req.cookies ?? {}).some(
+      (k) => k.startsWith('clipx_') && k !== CSRF_COOKIE,
+    );
     const usesBearer = /^Bearer /i.test(req.get('authorization') ?? '');
     if (!hasAmbientCredentials && usesBearer) return next();
     const header = req.get('x-csrf-token') ?? '';
@@ -53,7 +55,10 @@ export function errorHandler(ctx: AppContext): ErrorRequestHandler {
     if (err instanceof AppError) {
       appErr = err;
     } else if (isBodyParserError(err)) {
-      appErr = new AppError('VALIDATION_FAILED', 'The request body is not valid JSON or is too large.');
+      appErr = new AppError(
+        'VALIDATION_FAILED',
+        'The request body is not valid JSON or is too large.',
+      );
     } else {
       ctx.logger.error({ err, requestId: req.requestId }, 'unhandled error');
       appErr = new AppError('INTERNAL_ERROR');
@@ -63,13 +68,25 @@ export function errorHandler(ctx: AppContext): ErrorRequestHandler {
     }
     const body: ErrorEnvelope = {
       success: false,
-      error: { code: appErr.code, message: appErr.message, details: appErr.details, requestId: req.requestId },
+      error: {
+        code: appErr.code,
+        message: appErr.message,
+        details: appErr.details,
+        requestId: req.requestId,
+      },
     };
     res.status(appErr.status).json(body);
   };
 }
 
 function isBodyParserError(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'type' in err && typeof (err as { type: unknown }).type === 'string' &&
-    ['entity.parse.failed', 'entity.too.large', 'encoding.unsupported'].includes((err as { type: string }).type);
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'type' in err &&
+    typeof (err as { type: unknown }).type === 'string' &&
+    ['entity.parse.failed', 'entity.too.large', 'encoding.unsupported'].includes(
+      (err as { type: string }).type,
+    )
+  );
 }

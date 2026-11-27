@@ -40,5 +40,7 @@ export const memberSchema = z.object({
 });
 export type MemberDto = z.infer<typeof memberSchema>;
 
-export const inviteMemberSchema = z.object({ email: emailSchema, role: z.enum(ORG_ROLES) }).strict();
+export const inviteMemberSchema = z
+  .object({ email: emailSchema, role: z.enum(ORG_ROLES) })
+  .strict();
 export const updateMemberSchema = z.object({ role: z.enum(ORG_ROLES) }).strict();

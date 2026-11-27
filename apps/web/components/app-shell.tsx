@@ -11,7 +11,11 @@ import { ADMIN_NAV, BRAND_NAV, CREATOR_NAV } from '@/lib/nav';
 import { useMe, useWorkspaces } from './use-me';
 
 type Area = 'creator' | 'brand' | 'admin';
-const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = { creator: 'dark', brand: 'light', admin: 'light' };
+const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = {
+  creator: 'dark',
+  brand: 'light',
+  admin: 'light',
+};
 
 /**
  * Authenticated application shell (MS §9, DS sidebar/top bar). Client-guarded:
@@ -38,7 +42,11 @@ export function AppShell({ area, children }: { area: Area; children: React.React
 
   if (!me.data) {
     return (
-      <div data-theme={DEFAULT_THEME[area]} className="flex min-h-dvh items-center justify-center" aria-busy="true">
+      <div
+        data-theme={DEFAULT_THEME[area]}
+        className="flex min-h-dvh items-center justify-center"
+        aria-busy="true"
+      >
         <span className="sr-only">Loading your workspace</span>
         <Skeleton className="h-8 w-48" />
       </div>
@@ -61,7 +69,9 @@ export function AppShell({ area, children }: { area: Area; children: React.React
     <nav aria-label={`${area} navigation`} className="flex flex-col gap-6 p-4">
       {groups.map((g) => (
         <div key={g} className="flex flex-col gap-1">
-          {g && <p className="px-3 text-xs font-semibold uppercase tracking-wide text-fg-muted">{g}</p>}
+          {g && (
+            <p className="px-3 text-xs font-semibold uppercase tracking-wide text-fg-muted">{g}</p>
+          )}
           {nav
             .filter((n) => (n.group ?? '') === g)
             .map((n) => {
@@ -71,11 +81,16 @@ export function AppShell({ area, children }: { area: Area; children: React.React
                   key={n.href}
                   href={n.href}
                   aria-current={active ? 'page' : undefined}
-                  className={cn('flex items-center gap-3 rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:bg-surface-muted hover:text-fg', active && 'bg-surface-muted text-fg')}
+                  className={cn(
+                    'flex items-center gap-3 rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:bg-surface-muted hover:text-fg',
+                    active && 'bg-surface-muted text-fg',
+                  )}
                 >
                   <n.icon className="size-4 shrink-0" aria-hidden />
                   <span className="flex-1">{n.label}</span>
-                  {n.phase > 1 && <span className="text-[10px] font-semibold uppercase text-fg-muted">Soon</span>}
+                  {n.phase > 1 && (
+                    <span className="text-[10px] font-semibold uppercase text-fg-muted">Soon</span>
+                  )}
                 </Link>
               );
             })}
@@ -88,7 +103,15 @@ export function AppShell({ area, children }: { area: Area; children: React.React
     <div data-theme={theme} className="min-h-dvh">
       <header className="sticky top-0 z-30 flex h-header items-center justify-between gap-3 border-b border-line bg-surface px-4">
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="lg:hidden" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="app-sidebar" onClick={() => setOpen((o) => !o)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="lg:hidden"
+            aria-label={open ? 'Close navigation' : 'Open navigation'}
+            aria-expanded={open}
+            aria-controls="app-sidebar"
+            onClick={() => setOpen((o) => !o)}
+          >
             {open ? <X className="size-5" /> : <Menu className="size-5" />}
           </Button>
           <Link href={`/${area}`} aria-label="Workspace home">
@@ -119,15 +142,23 @@ export function AppShell({ area, children }: { area: Area; children: React.React
         </div>
       </header>
       <div className="flex">
-        <aside className="sticky top-header hidden h-[calc(100dvh-4rem)] w-sidebar shrink-0 overflow-y-auto border-r border-line bg-surface lg:block">{sidebar}</aside>
+        <aside className="sticky top-header hidden h-[calc(100dvh-4rem)] w-sidebar shrink-0 overflow-y-auto border-r border-line bg-surface lg:block">
+          {sidebar}
+        </aside>
         {open && (
-          <aside id="app-sidebar" className="fixed inset-x-0 top-header bottom-0 z-20 overflow-y-auto bg-surface lg:hidden">
+          <aside
+            id="app-sidebar"
+            className="fixed inset-x-0 top-header bottom-0 z-20 overflow-y-auto bg-surface lg:hidden"
+          >
             {sidebar}
           </aside>
         )}
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {!me.data.emailVerified && (
-            <div role="status" className="mb-6 rounded-control border-l-4 border-warning bg-surface-muted px-4 py-3 text-sm text-fg">
+            <div
+              role="status"
+              className="mb-6 rounded-control border-l-4 border-warning bg-surface-muted px-4 py-3 text-sm text-fg"
+            >
               Verify your email to unlock all features. Check your inbox for the link.
             </div>
           )}

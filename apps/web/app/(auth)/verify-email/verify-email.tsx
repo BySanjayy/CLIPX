@@ -5,5 +5,11 @@ import { TokenAction } from '@/components/auth-forms';
 const path = () => '/auth/email/verification/confirm';
 
 export function VerifyEmail() {
-  return <TokenAction path={path} success="Your email is verified. You can now log in." failure="This verification link is invalid or has expired. Log in to request a new one." />;
+  return (
+    <TokenAction
+      path={path}
+      success="Your email is verified. You can now log in."
+      failure="This verification link is invalid or has expired. Log in to request a new one."
+    />
+  );
 }

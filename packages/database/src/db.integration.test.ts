@@ -47,16 +47,20 @@ describe('foundation schema (real PostgreSQL)', () => {
     const row = await db.auditLog.create({
       data: { actorType: 'system', action: 'test.event', entityType: 'test' },
     });
-    await expect(db.auditLog.update({ where: { id: row.id }, data: { action: 'x' } })).rejects.toThrow(
-      /append-only/,
-    );
+    await expect(
+      db.auditLog.update({ where: { id: row.id }, data: { action: 'x' } }),
+    ).rejects.toThrow(/append-only/);
     await expect(db.auditLog.delete({ where: { id: row.id } })).rejects.toThrow(/append-only/);
   });
 
   it('keeps platform setting versions immutable and unique per key', async () => {
-    const s = await db.platformSetting.create({ data: { key: 'fees.test', version: 1, value: { pct: 0 } } });
+    const s = await db.platformSetting.create({
+      data: { key: 'fees.test', version: 1, value: { pct: 0 } },
+    });
     expect(s.isTestOnly).toBe(true);
-    await expect(db.platformSetting.create({ data: { key: 'fees.test', version: 1, value: {} } })).rejects.toThrow();
+    await expect(
+      db.platformSetting.create({ data: { key: 'fees.test', version: 1, value: {} } }),
+    ).rejects.toThrow();
     await expect(
       db.platformSetting.update({ where: { id: s.id }, data: { value: { pct: 1 } } }),
     ).rejects.toThrow(/append-only/);
@@ -68,21 +72,29 @@ describe('foundation schema (real PostgreSQL)', () => {
     const first = await db.userRole.create({ data: { userId: u.id, roleId: role.id } });
     await expect(db.userRole.create({ data: { userId: u.id, roleId: role.id } })).rejects.toThrow();
     await db.userRole.update({ where: { id: first.id }, data: { revokedAt: new Date() } });
-    await expect(db.userRole.create({ data: { userId: u.id, roleId: role.id } })).resolves.toBeTruthy();
+    await expect(
+      db.userRole.create({ data: { userId: u.id, roleId: role.id } }),
+    ).resolves.toBeTruthy();
   });
 
   it('enforces one membership per user per organization and slug format', async () => {
     const u = await makeUser();
     const role = await db.role.findUniqueOrThrow({ where: { key: 'brand_owner' } });
     await expect(
-      db.organization.create({ data: { type: 'brand', name: 'Bad', slug: 'Bad Slug', createdById: u.id } }),
+      db.organization.create({
+        data: { type: 'brand', name: 'Bad', slug: 'Bad Slug', createdById: u.id },
+      }),
     ).rejects.toThrow();
     const org = await db.organization.create({
       data: { type: 'brand', name: 'Acme', slug: 'acme', createdById: u.id },
     });
-    await db.organizationMember.create({ data: { organizationId: org.id, userId: u.id, roleId: role.id } });
+    await db.organizationMember.create({
+      data: { organizationId: org.id, userId: u.id, roleId: role.id },
+    });
     await expect(
-      db.organizationMember.create({ data: { organizationId: org.id, userId: u.id, roleId: role.id } }),
+      db.organizationMember.create({
+        data: { organizationId: org.id, userId: u.id, roleId: role.id },
+      }),
     ).rejects.toThrow();
   });
 
@@ -95,6 +107,8 @@ describe('foundation schema (real PostgreSQL)', () => {
     };
     await db.idempotencyRecord.create({ data });
     await expect(db.idempotencyRecord.create({ data })).rejects.toThrow();
-    await expect(db.idempotencyRecord.create({ data: { ...data, scope: 'user:2:POST /x' } })).resolves.toBeTruthy();
+    await expect(
+      db.idempotencyRecord.create({ data: { ...data, scope: 'user:2:POST /x' } }),
+    ).resolves.toBeTruthy();
   });
 });

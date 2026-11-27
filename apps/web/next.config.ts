@@ -12,7 +12,8 @@ const securityHeaders = [
     value: [
       "default-src 'self'",
       // Next.js inline bootstrap scripts; tighten with nonces in Phase 4 hardening.
-      "script-src 'self' 'unsafe-inline'" + (process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''),
+      "script-src 'self' 'unsafe-inline'" +
+        (process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''),
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self'",

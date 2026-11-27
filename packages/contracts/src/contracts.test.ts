@@ -38,7 +38,9 @@ describe('register schema', () => {
   });
   it('rejects weak passwords and missing consent', () => {
     expect(registerRequestSchema.safeParse({ ...valid, password: 'short' }).success).toBe(false);
-    expect(registerRequestSchema.safeParse({ ...valid, password: 'aaaaaaaaaaaa' }).success).toBe(false);
+    expect(registerRequestSchema.safeParse({ ...valid, password: 'aaaaaaaaaaaa' }).success).toBe(
+      false,
+    );
     expect(registerRequestSchema.safeParse({ ...valid, acceptTerms: false }).success).toBe(false);
   });
 });

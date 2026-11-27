@@ -26,7 +26,11 @@ async function main() {
   try {
     await syncRbacCatalog(db);
     for (const [key, description] of FLAGS) {
-      await db.featureFlag.upsert({ where: { key }, create: { key, description, enabled: false }, update: {} });
+      await db.featureFlag.upsert({
+        where: { key },
+        create: { key, description, enabled: false },
+        update: {},
+      });
     }
     // Placeholder commercial settings: explicitly TEST-ONLY, values intentionally not set here.
     // Phase 3 seeds the MS §23 test defaults with isTestOnly=true.

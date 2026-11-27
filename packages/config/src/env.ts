@@ -44,7 +44,11 @@ export const serverEnvSchema = z
   .superRefine((env, ctx) => {
     if (env.APP_ENV === 'production') {
       if (!env.COOKIE_SECURE)
-        ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'must be true in production' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['COOKIE_SECURE'],
+          message: 'must be true in production',
+        });
       if (env.EMAIL_TRANSPORT === 'console')
         ctx.addIssue({
           code: 'custom',
@@ -53,7 +57,11 @@ export const serverEnvSchema = z
         });
     }
     if (env.EMAIL_TRANSPORT === 'smtp' && !env.SMTP_URL) {
-      ctx.addIssue({ code: 'custom', path: ['SMTP_URL'], message: 'required when EMAIL_TRANSPORT=smtp' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_URL'],
+        message: 'required when EMAIL_TRANSPORT=smtp',
+      });
     }
     if (env.REAL_MONEY_ENABLED && env.APP_ENV !== 'production') {
       ctx.addIssue({

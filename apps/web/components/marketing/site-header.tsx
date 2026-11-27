@@ -25,7 +25,10 @@ export function SiteHeader() {
                 <Link
                   href={item.href}
                   aria-current={pathname === item.href ? 'page' : undefined}
-                  className={cn('rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:text-fg', pathname === item.href && 'text-fg')}
+                  className={cn(
+                    'rounded-control px-3 py-2 text-sm font-medium text-fg-secondary hover:text-fg',
+                    pathname === item.href && 'text-fg',
+                  )}
                 >
                   {item.label}
                 </Link>
@@ -41,15 +44,31 @@ export function SiteHeader() {
             <Link href="/register">Get started</Link>
           </Button>
         </div>
-        <Button variant="ghost" size="icon" className="lg:hidden" aria-expanded={open} aria-controls="mobile-nav" aria-label={open ? 'Close menu' : 'Open menu'} onClick={() => setOpen((o) => !o)}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="lg:hidden"
+          aria-expanded={open}
+          aria-controls="mobile-nav"
+          aria-label={open ? 'Close menu' : 'Open menu'}
+          onClick={() => setOpen((o) => !o)}
+        >
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
         </Button>
       </Container>
       {open && (
-        <nav id="mobile-nav" aria-label="Main" className="border-t border-line bg-surface lg:hidden">
+        <nav
+          id="mobile-nav"
+          aria-label="Main"
+          className="border-t border-line bg-surface lg:hidden"
+        >
           <Container className="flex flex-col gap-1 py-4">
             {MARKETING_NAV.map((item) => (
-              <Link key={item.href} href={item.href} className="rounded-control px-3 py-3 text-base font-medium text-fg hover:bg-surface-muted">
+              <Link
+                key={item.href}
+                href={item.href}
+                className="rounded-control px-3 py-3 text-base font-medium text-fg hover:bg-surface-muted"
+              >
                 {item.label}
               </Link>
             ))}

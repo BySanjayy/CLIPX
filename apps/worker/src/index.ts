@@ -18,7 +18,13 @@ const transport =
     ? smtpTransport(env.SMTP_URL!, env.EMAIL_FROM)
     : fileTransport(join(process.cwd(), '../../.local/mail'), (m) => logger.info(m));
 
-const opts = { workerId: `${hostname()}:${process.pid}`, batchSize: 20, maxAttempts: 8, leaseMs: 5 * 60_000, webOrigin: env.WEB_ORIGIN };
+const opts = {
+  workerId: `${hostname()}:${process.pid}`,
+  batchSize: 20,
+  maxAttempts: 8,
+  leaseMs: 5 * 60_000,
+  webOrigin: env.WEB_ORIGIN,
+};
 let stopping = false;
 
 async function loop() {

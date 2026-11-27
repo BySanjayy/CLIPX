@@ -3,12 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./money": "./src/money.ts", "./time-format": "./src/time.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./money": "./src/money.ts",
+    "./time-format": "./src/time.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {},
-  "devDependencies": { "vitest": "4.1.12" }
+  "devDependencies": {
+    "vitest": "4.1.12"
+  }
 }

@@ -21,9 +21,17 @@ const label = (key: string) =>
 export async function syncRbacCatalog(db: PrismaClient): Promise<void> {
   await db.$transaction(async (tx) => {
     for (const key of PLATFORM_PERMISSIONS)
-      await tx.permission.upsert({ where: { key }, create: { key, scope: 'platform' }, update: {} });
+      await tx.permission.upsert({
+        where: { key },
+        create: { key, scope: 'platform' },
+        update: {},
+      });
     for (const key of ORG_PERMISSIONS)
-      await tx.permission.upsert({ where: { key }, create: { key, scope: 'organization' }, update: {} });
+      await tx.permission.upsert({
+        where: { key },
+        create: { key, scope: 'organization' },
+        update: {},
+      });
 
     const perms = new Map((await tx.permission.findMany()).map((p) => [p.key, p.id]));
     const roles: (readonly [string, 'platform' | 'organization', readonly string[]])[] = [

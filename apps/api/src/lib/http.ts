@@ -35,7 +35,13 @@ export function envelope<T>(req: Request, data: T, pagination?: PageMeta): Succe
   };
 }
 
-export function send<T>(req: Request, res: Response, status: number, data: T, pagination?: PageMeta) {
+export function send<T>(
+  req: Request,
+  res: Response,
+  status: number,
+  data: T,
+  pagination?: PageMeta,
+) {
   res.status(status).json(envelope(req, data, pagination));
 }
 

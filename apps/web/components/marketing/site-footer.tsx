@@ -3,10 +3,40 @@ import { Container, Logo } from '@clipx/ui';
 import { BRAND } from '@clipx/config/brand';
 
 const COLUMNS = [
-  { title: 'Product', links: [['Discover', '/discover'], ['How it works', '/how-it-works'], ['Pricing', '/pricing']] },
-  { title: 'For you', links: [['Creators', '/creators'], ['Brands', '/brands'], ['Agencies', '/agencies']] },
-  { title: 'Company', links: [['About', '/about'], ['Help', '/help'], ['Contact', '/contact'], ['Brand kit', '/brand-kit']] },
-  { title: 'Legal', links: [['Terms', '/legal/terms'], ['Privacy', '/legal/privacy'], ['Creator agreement', '/legal/creator-agreement'], ['Community guidelines', '/legal/community-guidelines']] },
+  {
+    title: 'Product',
+    links: [
+      ['Discover', '/discover'],
+      ['How it works', '/how-it-works'],
+      ['Pricing', '/pricing'],
+    ],
+  },
+  {
+    title: 'For you',
+    links: [
+      ['Creators', '/creators'],
+      ['Brands', '/brands'],
+      ['Agencies', '/agencies'],
+    ],
+  },
+  {
+    title: 'Company',
+    links: [
+      ['About', '/about'],
+      ['Help', '/help'],
+      ['Contact', '/contact'],
+      ['Brand kit', '/brand-kit'],
+    ],
+  },
+  {
+    title: 'Legal',
+    links: [
+      ['Terms', '/legal/terms'],
+      ['Privacy', '/legal/privacy'],
+      ['Creator agreement', '/legal/creator-agreement'],
+      ['Community guidelines', '/legal/community-guidelines'],
+    ],
+  },
 ] as const;
 
 export function SiteFooter() {
@@ -35,7 +65,8 @@ export function SiteFooter() {
         ))}
       </Container>
       <Container className="border-t border-line py-6 text-xs text-fg-muted">
-        &copy; {new Date().getFullYear()} {BRAND.parentCompany}. {BRAND.name} is in development; real-money payments are not enabled.
+        &copy; {new Date().getFullYear()} {BRAND.parentCompany}. {BRAND.name} is in development;
+        real-money payments are not enabled.
       </Container>
     </footer>
   );

@@ -22,7 +22,10 @@ export function fileTransport(dir: string, log: (msg: string) => void): EmailTra
   return {
     async send(msg) {
       mkdirSync(dir, { recursive: true });
-      const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${msg.subject.replace(/[^a-z0-9]+/gi, '-').slice(0, 40)}.txt`);
+      const file = join(
+        dir,
+        `${new Date().toISOString().replace(/[:.]/g, '-')}-${msg.subject.replace(/[^a-z0-9]+/gi, '-').slice(0, 40)}.txt`,
+      );
       writeFileSync(file, `To: ${msg.to}\nSubject: ${msg.subject}\n\n${msg.text}\n`, 'utf8');
       log(`email written to ${file}`);
     },
@@ -46,7 +49,12 @@ const str = (p: Payload, k: string) => (typeof p[k] === 'string' ? (p[k] as stri
  * handle (they stay for later phases' consumers). Copy is placeholder product
  * copy pending review (MS §52), not legal text.
  */
-export function renderEmail(topic: string, payload: Payload, webOrigin: string, recipient?: string): EmailMessage | null {
+export function renderEmail(
+  topic: string,
+  payload: Payload,
+  webOrigin: string,
+  recipient?: string,
+): EmailMessage | null {
   const name = str(payload, 'displayName') || 'there';
   const to = str(payload, 'email') || recipient || '';
   if (!to) return null;

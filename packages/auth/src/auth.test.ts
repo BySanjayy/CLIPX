@@ -26,7 +26,10 @@ describe('password hashing', () => {
 describe('access tokens', () => {
   it('round-trips claims', async () => {
     const t = await signAccessToken({ sub: 'u1', sid: 's1' }, SECRET, 60);
-    expect(await verifyAccessToken(t, SECRET)).toEqual({ ok: true, claims: { sub: 'u1', sid: 's1' } });
+    expect(await verifyAccessToken(t, SECRET)).toEqual({
+      ok: true,
+      claims: { sub: 'u1', sid: 's1' },
+    });
   });
   it('rejects a token signed with another secret', async () => {
     const t = await signAccessToken({ sub: 'u1', sid: 's1' }, SECRET, 60);
@@ -43,16 +46,24 @@ describe('access tokens', () => {
 
 describe('permission checks (MS §11)', () => {
   it('org permissions come only from membership in that org', () => {
-    expect(can({ platformRoles: ['creator'], orgRole: 'brand_owner' }, 'campaign:budget:update')).toBe(true);
+    expect(
+      can({ platformRoles: ['creator'], orgRole: 'brand_owner' }, 'campaign:budget:update'),
+    ).toBe(true);
     expect(can({ platformRoles: ['creator'], orgRole: null }, 'campaign:read')).toBe(false);
-    expect(can({ platformRoles: ['platform_admin'], orgRole: null }, 'submission:review')).toBe(false);
+    expect(can({ platformRoles: ['platform_admin'], orgRole: null }, 'submission:review')).toBe(
+      false,
+    );
   });
   it('analyst cannot modify budgets; moderator cannot fund', () => {
-    expect(can({ platformRoles: [], orgRole: 'brand_analyst' }, 'campaign:budget:update')).toBe(false);
+    expect(can({ platformRoles: [], orgRole: 'brand_analyst' }, 'campaign:budget:update')).toBe(
+      false,
+    );
     expect(can({ platformRoles: [], orgRole: 'brand_moderator' }, 'billing:fund')).toBe(false);
   });
   it('maker-checker rejects self-approval', () => {
-    expect(() => assertMakerChecker('finance:adjustment:approve', 'u1', 'u1')).toThrow(MakerCheckerViolation);
+    expect(() => assertMakerChecker('finance:adjustment:approve', 'u1', 'u1')).toThrow(
+      MakerCheckerViolation,
+    );
     expect(() => assertMakerChecker('finance:adjustment:approve', 'u1', 'u2')).not.toThrow();
   });
 });

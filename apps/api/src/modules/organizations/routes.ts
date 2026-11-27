@@ -64,13 +64,31 @@ export function organizationRoutes(ctx: AppContext): Router {
     const input = parse(updateOrganizationSchema, req.body);
     const ifMatch = Number(req.get('if-match')?.replace(/"/g, ''));
     if (!Number.isInteger(ifMatch) || ifMatch < 1) {
-      throw new AppError('VALIDATION_FAILED', 'If-Match header with the current version is required.', { fields: { 'If-Match': 'Required' } });
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'If-Match header with the current version is required.',
+        { fields: { 'If-Match': 'Required' } },
+      );
     }
     const m = await orgs.requireOrgPermission(ctx, req, id, 'org:update');
     const updated = await ctx.db.$transaction(async (tx) => {
-      const r2 = await tx.organization.updateMany({ where: { id, version: ifMatch }, data: { ...input, version: { increment: 1 } } });
-      if (r2.count === 0) throw new AppError('CONFLICT', 'This organization was changed by someone else. Reload and try again.');
-      await audit(tx, req, { action: 'organization.updated', entityType: 'organization', entityId: id, organizationId: id, before: { name: m.organization.name, websiteUrl: m.organization.websiteUrl }, after: input });
+      const r2 = await tx.organization.updateMany({
+        where: { id, version: ifMatch },
+        data: { ...input, version: { increment: 1 } },
+      });
+      if (r2.count === 0)
+        throw new AppError(
+          'CONFLICT',
+          'This organization was changed by someone else. Reload and try again.',
+        );
+      await audit(tx, req, {
+        action: 'organization.updated',
+        entityType: 'organization',
+        entityId: id,
+        organizationId: id,
+        before: { name: m.organization.name, websiteUrl: m.organization.websiteUrl },
+        after: input,
+      });
       return tx.organization.findUniqueOrThrow({ where: { id } });
     });
     send(req, res, 200, orgs.toOrgDto(updated, m.roleKey));
@@ -79,14 +97,34 @@ export function organizationRoutes(ctx: AppContext): Router {
   r.get('/:id/members', async (req, res) => {
     const { id } = parse(idParam, req.params);
     await orgs.requireOrgPermission(ctx, req, id, 'org:members:read');
-    const members = await ctx.db.organizationMember.findMany({ where: { organizationId: id }, include: { user: true, role: true }, orderBy: { joinedAt: 'asc' }, take: 500 });
-    send(req, res, 200, members.map((m) => ({ id: m.id, userId: m.userId, displayName: m.user.displayName, email: m.user.email, role: m.role.key, joinedAt: iso(m.joinedAt) })));
+    const members = await ctx.db.organizationMember.findMany({
+      where: { organizationId: id },
+      include: { user: true, role: true },
+      orderBy: { joinedAt: 'asc' },
+      take: 500,
+    });
+    send(
+      req,
+      res,
+      200,
+      members.map((m) => ({
+        id: m.id,
+        userId: m.userId,
+        displayName: m.user.displayName,
+        email: m.user.email,
+        role: m.role.key,
+        joinedAt: iso(m.joinedAt),
+      })),
+    );
   });
 
   r.post('/:id/invitations', requireVerifiedEmail, async (req, res) => {
     const { id } = parse(idParam, req.params);
     const input = parse(inviteMemberSchema, req.body);
-    const result = await withIdempotency(ctx, req, async (tx) => ({ status: 201, body: await orgs.inviteMember(ctx, tx, req, id, input.email, input.role) }));
+    const result = await withIdempotency(ctx, req, async (tx) => ({
+      status: 201,
+      body: await orgs.inviteMember(ctx, tx, req, id, input.email, input.role),
+    }));
     send(req, res, result.status, result.body);
   });
 

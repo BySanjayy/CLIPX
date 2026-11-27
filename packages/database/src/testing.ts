@@ -17,17 +17,23 @@ async function freePort(): Promise<number> {
     const s = createServer();
     s.listen(0, () => {
       const addr = s.address();
-      s.close(() => (typeof addr === 'object' && addr ? resolve(addr.port) : reject(new Error('no port'))));
+      s.close(() =>
+        typeof addr === 'object' && addr ? resolve(addr.port) : reject(new Error('no port')),
+      );
     });
   });
 }
 
 export function migrate(databaseUrl: string): void {
-  execFileSync(process.execPath, [join(PKG_DIR, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'], {
-    cwd: PKG_DIR,
-    env: { ...process.env, DATABASE_URL: databaseUrl },
-    stdio: 'pipe',
-  });
+  execFileSync(
+    process.execPath,
+    [join(PKG_DIR, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
+    {
+      cwd: PKG_DIR,
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      stdio: 'pipe',
+    },
+  );
 }
 
 export interface TestDatabase {

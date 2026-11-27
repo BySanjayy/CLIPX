@@ -32,8 +32,16 @@ export function slugify(name: string): string {
 export async function uniqueOrgSlug(tx: Tx, name: string): Promise<string> {
   const base = slugify(name);
   for (let i = 0; i < 20; i++) {
-    const candidate = i === 0 ? base : `${base}-${newOpaqueToken(3).toLowerCase().replace(/[^a-z0-9]/g, '') || i}`;
-    if (!(await tx.organization.findUnique({ where: { slug: candidate }, select: { id: true } }))) return candidate;
+    const candidate =
+      i === 0
+        ? base
+        : `${base}-${
+            newOpaqueToken(3)
+              .toLowerCase()
+              .replace(/[^a-z0-9]/g, '') || i
+          }`;
+    if (!(await tx.organization.findUnique({ where: { slug: candidate }, select: { id: true } })))
+      return candidate;
   }
   throw new AppError('CONFLICT', 'Could not generate a unique organization URL. Try another name.');
 }
@@ -51,7 +59,12 @@ export async function loadMembership(ctx: AppContext, userId: string, organizati
   return { ...m, roleKey: m.role.key as OrgRole };
 }
 
-export async function requireOrgPermission(ctx: AppContext, req: Request, organizationId: string, permission: OrgPermission) {
+export async function requireOrgPermission(
+  ctx: AppContext,
+  req: Request,
+  organizationId: string,
+  permission: OrgPermission,
+) {
   const m = await loadMembership(ctx, req.auth!.userId, organizationId);
   if (m.organization.status !== 'active' && permission !== 'org:read') {
     throw new AppError('ORGANIZATION_ACCESS_DENIED', 'This organization is suspended.');
@@ -63,13 +76,38 @@ export async function requireOrgPermission(ctx: AppContext, req: Request, organi
 }
 
 export function toOrgDto(
-  o: { id: string; name: string; slug: string; type: 'brand' | 'agency'; status: 'active' | 'suspended'; websiteUrl: string | null; createdAt: Date; version: number },
+  o: {
+    id: string;
+    name: string;
+    slug: string;
+    type: 'brand' | 'agency';
+    status: 'active' | 'suspended';
+    websiteUrl: string | null;
+    createdAt: Date;
+    version: number;
+  },
   myRole: OrgRole,
 ): OrganizationDto {
-  return { id: o.id, name: o.name, slug: o.slug, type: o.type, status: o.status, websiteUrl: o.websiteUrl, myRole, createdAt: iso(o.createdAt), version: o.version };
+  return {
+    id: o.id,
+    name: o.name,
+    slug: o.slug,
+    type: o.type,
+    status: o.status,
+    websiteUrl: o.websiteUrl,
+    myRole,
+    createdAt: iso(o.createdAt),
+    version: o.version,
+  };
 }
 
-export async function createOrganization(ctx: AppContext, tx: Tx, req: Request, name: string, type: 'brand' | 'agency') {
+export async function createOrganization(
+  ctx: AppContext,
+  tx: Tx,
+  req: Request,
+  name: string,
+  type: 'brand' | 'agency',
+) {
   const ownerKey = type === 'brand' ? 'brand_owner' : 'agency_owner';
   const role = await tx.role.findUniqueOrThrow({ where: { key: ownerKey } });
   const org = await tx.organization.create({
@@ -81,13 +119,23 @@ export async function createOrganization(ctx: AppContext, tx: Tx, req: Request, 
       members: { create: { userId: req.auth!.userId, roleId: role.id } },
     },
   });
-  await audit(tx, req, { action: 'organization.created', entityType: 'organization', entityId: org.id, organizationId: org.id, after: { name, type } });
+  await audit(tx, req, {
+    action: 'organization.created',
+    entityType: 'organization',
+    entityId: org.id,
+    organizationId: org.id,
+    after: { name, type },
+  });
   return toOrgDto(org, ownerKey);
 }
 
 export function assertRoleValidForType(role: OrgRole, type: 'brand' | 'agency') {
   if (!ORG_ROLES_BY_TYPE[type].includes(role)) {
-    throw new AppError('VALIDATION_FAILED', `Role ${role} is not valid for a ${type} organization.`, { fields: { role: 'Invalid for this organization type' } });
+    throw new AppError(
+      'VALIDATION_FAILED',
+      `Role ${role} is not valid for a ${type} organization.`,
+      { fields: { role: 'Invalid for this organization type' } },
+    );
   }
 }
 
@@ -99,32 +147,72 @@ function assertCanAssign(actorRole: OrgRole, targetRole: OrgRole) {
 }
 
 async function ownerCount(tx: Tx, organizationId: string) {
-  return tx.organizationMember.count({ where: { organizationId, role: { key: { in: [...OWNER_ROLES] } } } });
+  return tx.organizationMember.count({
+    where: { organizationId, role: { key: { in: [...OWNER_ROLES] } } },
+  });
 }
 
-export async function updateMemberRole(ctx: AppContext, req: Request, organizationId: string, memberId: string, newRole: OrgRole): Promise<MemberDto> {
+export async function updateMemberRole(
+  ctx: AppContext,
+  req: Request,
+  organizationId: string,
+  memberId: string,
+  newRole: OrgRole,
+): Promise<MemberDto> {
   const actor = await requireOrgPermission(ctx, req, organizationId, 'org:members:manage');
   assertRoleValidForType(newRole, actor.organization.type);
   return ctx.db.$transaction(async (tx) => {
-    const target = await tx.organizationMember.findFirst({ where: { id: memberId, organizationId }, include: { role: true, user: true } });
+    const target = await tx.organizationMember.findFirst({
+      where: { id: memberId, organizationId },
+      include: { role: true, user: true },
+    });
     if (!target) throw new AppError('NOT_FOUND');
     const oldRole = target.role.key as OrgRole;
     assertCanAssign(actor.roleKey, newRole);
     assertCanAssign(actor.roleKey, oldRole);
-    if (OWNER_ROLES.includes(oldRole) && !OWNER_ROLES.includes(newRole) && (await ownerCount(tx, organizationId)) <= 1) {
+    if (
+      OWNER_ROLES.includes(oldRole) &&
+      !OWNER_ROLES.includes(newRole) &&
+      (await ownerCount(tx, organizationId)) <= 1
+    ) {
       throw new AppError('CONFLICT', 'An organization must keep at least one owner.');
     }
     const role = await tx.role.findUniqueOrThrow({ where: { key: newRole } });
-    const updated = await tx.organizationMember.update({ where: { id: target.id }, data: { roleId: role.id } });
-    await audit(tx, req, { action: 'organization.member_role_changed', entityType: 'organization_member', entityId: target.id, organizationId, before: { role: oldRole }, after: { role: newRole } });
-    return { id: updated.id, userId: target.userId, displayName: target.user.displayName, email: target.user.email, role: newRole, joinedAt: iso(updated.joinedAt) };
+    const updated = await tx.organizationMember.update({
+      where: { id: target.id },
+      data: { roleId: role.id },
+    });
+    await audit(tx, req, {
+      action: 'organization.member_role_changed',
+      entityType: 'organization_member',
+      entityId: target.id,
+      organizationId,
+      before: { role: oldRole },
+      after: { role: newRole },
+    });
+    return {
+      id: updated.id,
+      userId: target.userId,
+      displayName: target.user.displayName,
+      email: target.user.email,
+      role: newRole,
+      joinedAt: iso(updated.joinedAt),
+    };
   });
 }
 
-export async function removeMember(ctx: AppContext, req: Request, organizationId: string, memberId: string): Promise<void> {
+export async function removeMember(
+  ctx: AppContext,
+  req: Request,
+  organizationId: string,
+  memberId: string,
+): Promise<void> {
   const actor = await requireOrgPermission(ctx, req, organizationId, 'org:members:manage');
   await ctx.db.$transaction(async (tx) => {
-    const target = await tx.organizationMember.findFirst({ where: { id: memberId, organizationId }, include: { role: true } });
+    const target = await tx.organizationMember.findFirst({
+      where: { id: memberId, organizationId },
+      include: { role: true },
+    });
     if (!target) throw new AppError('NOT_FOUND');
     const role = target.role.key as OrgRole;
     assertCanAssign(actor.roleKey, role);
@@ -132,16 +220,34 @@ export async function removeMember(ctx: AppContext, req: Request, organizationId
       throw new AppError('CONFLICT', 'An organization must keep at least one owner.');
     }
     await tx.organizationMember.delete({ where: { id: target.id } });
-    await tx.user.updateMany({ where: { id: target.userId, activeOrganizationId: organizationId }, data: { activeOrganizationId: null } });
-    await audit(tx, req, { action: 'organization.member_removed', entityType: 'organization_member', entityId: target.id, organizationId, before: { userId: target.userId, role } });
+    await tx.user.updateMany({
+      where: { id: target.userId, activeOrganizationId: organizationId },
+      data: { activeOrganizationId: null },
+    });
+    await audit(tx, req, {
+      action: 'organization.member_removed',
+      entityType: 'organization_member',
+      entityId: target.id,
+      organizationId,
+      before: { userId: target.userId, role },
+    });
   });
 }
 
-export async function inviteMember(ctx: AppContext, tx: Tx, req: Request, organizationId: string, email: string, roleKey: OrgRole) {
+export async function inviteMember(
+  ctx: AppContext,
+  tx: Tx,
+  req: Request,
+  organizationId: string,
+  email: string,
+  roleKey: OrgRole,
+) {
   const actor = await requireOrgPermission(ctx, req, organizationId, 'org:members:invite');
   assertRoleValidForType(roleKey, actor.organization.type);
   assertCanAssign(actor.roleKey, roleKey);
-  const existingMember = await tx.organizationMember.findFirst({ where: { organizationId, user: { email } } });
+  const existingMember = await tx.organizationMember.findFirst({
+    where: { organizationId, user: { email } },
+  });
   if (existingMember) throw new AppError('CONFLICT', 'This person is already a member.');
   await tx.organizationInvitation.updateMany({
     where: { organizationId, email, acceptedAt: null, declinedAt: null, revokedAt: null },
@@ -150,21 +256,58 @@ export async function inviteMember(ctx: AppContext, tx: Tx, req: Request, organi
   const role = await tx.role.findUniqueOrThrow({ where: { key: roleKey } });
   const token = newOpaqueToken();
   const inv = await tx.organizationInvitation.create({
-    data: { organizationId, email, roleId: role.id, tokenHash: sha256Hex(token), invitedById: req.auth!.userId, expiresAt: new Date(Date.now() + INVITE_TTL_MS) },
+    data: {
+      organizationId,
+      email,
+      roleId: role.id,
+      tokenHash: sha256Hex(token),
+      invitedById: req.auth!.userId,
+      expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+    },
   });
-  await outbox(tx, 'email.organization_invitation', 'organization_invitation', inv.id, { email, token, organizationName: actor.organization.name, role: roleKey });
-  await audit(tx, req, { action: 'organization.member_invited', entityType: 'organization_invitation', entityId: inv.id, organizationId, after: { email, role: roleKey } });
+  await outbox(tx, 'email.organization_invitation', 'organization_invitation', inv.id, {
+    email,
+    token,
+    organizationName: actor.organization.name,
+    role: roleKey,
+  });
+  await audit(tx, req, {
+    action: 'organization.member_invited',
+    entityType: 'organization_invitation',
+    entityId: inv.id,
+    organizationId,
+    after: { email, role: roleKey },
+  });
   return { id: inv.id, email, role: roleKey, expiresAt: iso(inv.expiresAt) };
 }
 
 /** The invitation must be accepted by the signed-in user whose verified email matches it. */
-export async function respondToInvitation(ctx: AppContext, req: Request, token: string, accept: boolean) {
-  const inv = await ctx.db.organizationInvitation.findUnique({ where: { tokenHash: sha256Hex(token) }, include: { role: true, organization: true } });
+export async function respondToInvitation(
+  ctx: AppContext,
+  req: Request,
+  token: string,
+  accept: boolean,
+) {
+  const inv = await ctx.db.organizationInvitation.findUnique({
+    where: { tokenHash: sha256Hex(token) },
+    include: { role: true, organization: true },
+  });
   const user = await ctx.db.user.findUniqueOrThrow({ where: { id: req.auth!.userId } });
-  if (!inv || inv.acceptedAt || inv.declinedAt || inv.revokedAt || inv.expiresAt <= new Date() || inv.email !== user.email) {
-    throw new AppError('INVALID_TOKEN', 'This invitation is invalid, expired, or for a different email address.');
+  if (
+    !inv ||
+    inv.acceptedAt ||
+    inv.declinedAt ||
+    inv.revokedAt ||
+    inv.expiresAt <= new Date() ||
+    inv.email !== user.email
+  ) {
+    throw new AppError(
+      'INVALID_TOKEN',
+      'This invitation is invalid, expired, or for a different email address.',
+    );
   }
-  if (accept && !user.emailVerifiedAt) throw new AppError('EMAIL_NOT_VERIFIED', 'Verify your email address first.');
+  if (accept && !user.emailVerifiedAt)
+    throw new AppError('EMAIL_NOT_VERIFIED', 'Verify your email address first.');
   return ctx.db.$transaction(async (tx) => {
     const claimed = await tx.organizationInvitation.updateMany({
       where: { id: inv.id, acceptedAt: null, declinedAt: null, revokedAt: null },
@@ -178,7 +321,12 @@ export async function respondToInvitation(ctx: AppContext, req: Request, token: 
         update: {},
       });
     }
-    await audit(tx, req, { action: accept ? 'organization.invitation_accepted' : 'organization.invitation_declined', entityType: 'organization_invitation', entityId: inv.id, organizationId: inv.organizationId });
+    await audit(tx, req, {
+      action: accept ? 'organization.invitation_accepted' : 'organization.invitation_declined',
+      entityType: 'organization_invitation',
+      entityId: inv.id,
+      organizationId: inv.organizationId,
+    });
     return { organizationId: inv.organizationId, accepted: accept, role: inv.role.key };
   });
 }

@@ -24,7 +24,15 @@ export function createApp(ctx: AppContext) {
       logger: ctx.logger,
       genReqId: (req) => (req as express.Request).requestId,
       // MS §45: never log credentials or tokens.
-      redact: { paths: ['req.headers.cookie', 'req.headers.authorization', 'req.headers["x-csrf-token"]', 'res.headers["set-cookie"]'], censor: '[REDACTED]' },
+      redact: {
+        paths: [
+          'req.headers.cookie',
+          'req.headers.authorization',
+          'req.headers["x-csrf-token"]',
+          'res.headers["set-cookie"]',
+        ],
+        censor: '[REDACTED]',
+      },
       autoLogging: { ignore: (req) => req.url?.startsWith('/api/v1/health') ?? false },
     }),
   );
@@ -35,7 +43,12 @@ export function createApp(ctx: AppContext) {
     }),
   );
   const allow = corsOrigins(ctx.env);
-  app.use(cors({ origin: (origin, cb) => cb(null, !origin || allow.includes(origin)), credentials: true }));
+  app.use(
+    cors({
+      origin: (origin, cb) => cb(null, !origin || allow.includes(origin)),
+      credentials: true,
+    }),
+  );
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
@@ -46,7 +59,15 @@ export function createApp(ctx: AppContext) {
       await ctx.db.$queryRaw`SELECT 1`;
       send(req, res, 200, { status: 'ok', checks: { database: 'ok' } });
     } catch {
-      res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Database unavailable', details: { checks: { database: 'fail' } }, requestId: req.requestId } });
+      res.status(503).json({
+        success: false,
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Database unavailable',
+          details: { checks: { database: 'fail' } },
+          requestId: req.requestId,
+        },
+      });
     }
   });
   v1.use(csrf(ctx));

@@ -5,7 +5,12 @@ import { ERROR_MESSAGES } from '@clipx/contracts';
  * In-memory limiter (single process). Phase 1 local default per D-015; a Redis
  * store is required before running more than one API instance (Phase 4 hardening).
  */
-export function limiter(name: string, windowMs: number, limit: number, keyExtra?: (body: unknown) => string) {
+export function limiter(
+  name: string,
+  windowMs: number,
+  limit: number,
+  keyExtra?: (body: unknown) => string,
+) {
   const opts: Partial<Options> = {
     windowMs,
     limit,
@@ -33,4 +38,8 @@ export function limiter(name: string, windowMs: number, limit: number, keyExtra?
 }
 
 export const emailKey = (body: unknown) =>
-  typeof body === 'object' && body && 'email' in body ? String((body as { email: unknown }).email).toLowerCase().slice(0, 254) : '';
+  typeof body === 'object' && body && 'email' in body
+    ? String((body as { email: unknown }).email)
+        .toLowerCase()
+        .slice(0, 254)
+    : '';

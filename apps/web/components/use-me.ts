@@ -19,13 +19,21 @@ export function useMe() {
 }
 
 export function useWorkspaces(enabled: boolean) {
-  return useQuery({ queryKey: ['workspaces'], queryFn: () => api<Workspace[]>('/me/workspaces'), enabled });
+  return useQuery({
+    queryKey: ['workspaces'],
+    queryFn: () => api<Workspace[]>('/me/workspaces'),
+    enabled,
+  });
 }
 
 export function usePermissions(enabled: boolean) {
   return useQuery({
     queryKey: ['permissions'],
-    queryFn: () => api<{ platform: string[]; organization: { organizationId: string; role: string; permissions: string[] } | null }>('/me/permissions'),
+    queryFn: () =>
+      api<{
+        platform: string[];
+        organization: { organizationId: string; role: string; permissions: string[] } | null;
+      }>('/me/permissions'),
     enabled,
   });
 }

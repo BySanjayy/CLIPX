@@ -28,9 +28,13 @@ export async function withIdempotency<T>(
   const key = req.get('idempotency-key');
   if (!key) {
     if (opts.required) {
-      throw new AppError('VALIDATION_FAILED', 'Idempotency-Key header is required for this request.', {
-        fields: { 'Idempotency-Key': 'Required' },
-      });
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Idempotency-Key header is required for this request.',
+        {
+          fields: { 'Idempotency-Key': 'Required' },
+        },
+      );
     }
     const r = await ctx.db.$transaction((tx) => operation(tx));
     return { ...r, replayed: false };
@@ -41,10 +45,16 @@ export async function withIdempotency<T>(
   const scope = `${req.auth?.userId ?? 'anon'}:${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`;
   const fingerprint = sha256Hex(stableStringify({ params: req.params, body: req.body ?? null }));
 
-  const existing = await ctx.db.idempotencyRecord.findUnique({ where: { scope_key: { scope, key } } });
+  const existing = await ctx.db.idempotencyRecord.findUnique({
+    where: { scope_key: { scope, key } },
+  });
   if (existing && existing.expiresAt > new Date()) {
     if (existing.requestFingerprint !== fingerprint) throw new AppError('IDEMPOTENCY_CONFLICT');
-    return { status: existing.responseStatus ?? 200, body: existing.responseBody as T, replayed: true };
+    return {
+      status: existing.responseStatus ?? 200,
+      body: existing.responseBody as T,
+      replayed: true,
+    };
   }
 
   try {
@@ -68,10 +78,16 @@ export async function withIdempotency<T>(
   } catch (e) {
     // A concurrent request with the same key won the race: replay its stored result.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      const winner = await ctx.db.idempotencyRecord.findUnique({ where: { scope_key: { scope, key } } });
+      const winner = await ctx.db.idempotencyRecord.findUnique({
+        where: { scope_key: { scope, key } },
+      });
       if (winner) {
         if (winner.requestFingerprint !== fingerprint) throw new AppError('IDEMPOTENCY_CONFLICT');
-        return { status: winner.responseStatus ?? 200, body: winner.responseBody as T, replayed: true };
+        return {
+          status: winner.responseStatus ?? 200,
+          body: winner.responseBody as T,
+          replayed: true,
+        };
       }
     }
     throw e;

@@ -7,7 +7,7 @@
     "node": ">=22.12 <23"
   },
   "scripts": {
-    "dev": "turbo run dev",
+    "dev": "turbo run dev --filter=@clipx/web --filter=@clipx/api --filter=@clipx/worker",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
@@ -33,6 +33,12 @@
     "typescript-eslint": "8.74.0"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["@prisma/engines", "prisma", "esbuild", "embedded-postgres", "@embedded-postgres/windows-x64"]
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "prisma",
+      "esbuild",
+      "embedded-postgres",
+      "@embedded-postgres/windows-x64"
+    ]
   }
 }

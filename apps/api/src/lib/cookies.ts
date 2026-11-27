@@ -14,7 +14,12 @@ function base(env: ServerEnv): CookieOptions {
   };
 }
 
-export function setAuthCookies(res: Response, env: ServerEnv, accessToken: string, refreshToken: string) {
+export function setAuthCookies(
+  res: Response,
+  env: ServerEnv,
+  accessToken: string,
+  refreshToken: string,
+) {
   res.cookie(ACCESS_COOKIE, accessToken, {
     ...base(env),
     httpOnly: true,

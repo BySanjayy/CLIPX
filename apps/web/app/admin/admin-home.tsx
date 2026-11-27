@@ -8,6 +8,7 @@ import { usePermissions } from '@/components/use-me';
 export function AdminHome() {
   const perms = usePermissions(true);
   if (perms.isLoading) return null;
-  if (!perms.data?.platform.includes('admin:access')) return <Alert tone="danger">You do not have access to the admin console.</Alert>;
+  if (!perms.data?.platform.includes('admin:access'))
+    return <Alert tone="danger">You do not have access to the admin console.</Alert>;
   return <ComingSoon title="Admin console" phase={4} />;
 }

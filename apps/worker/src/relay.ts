@@ -37,7 +37,11 @@ export function backoffMs(attempt: number): number {
  * FOR UPDATE SKIP LOCKED so several workers never take the same row. Delivery
  * is at-least-once; email handlers are safe to repeat.
  */
-export async function relayOnce(db: PrismaClient, transport: EmailTransport, opts: RelayOptions): Promise<{ done: number; failed: number }> {
+export async function relayOnce(
+  db: PrismaClient,
+  transport: EmailTransport,
+  opts: RelayOptions,
+): Promise<{ done: number; failed: number }> {
   await db.$executeRaw`
     UPDATE outbox_events SET status = 'pending', locked_at = NULL, locked_by = NULL
     WHERE status = 'processing' AND locked_at < now() - make_interval(secs => ${opts.leaseMs / 1000})`;
@@ -59,11 +63,22 @@ export async function relayOnce(db: PrismaClient, transport: EmailTransport, opt
     try {
       let recipient: string | undefined;
       if (!row.payload.email && row.aggregate_id) {
-        recipient = (await db.user.findUnique({ where: { id: row.aggregate_id }, select: { email: true } }))?.email;
+        recipient = (
+          await db.user.findUnique({ where: { id: row.aggregate_id }, select: { email: true } })
+        )?.email;
       }
       const msg = renderEmail(row.topic, row.payload, opts.webOrigin, recipient);
       if (msg) await transport.send(msg);
-      await db.outboxEvent.update({ where: { id: row.id }, data: { status: 'done', processedAt: new Date(), lockedAt: null, lockedBy: null, lastError: null } });
+      await db.outboxEvent.update({
+        where: { id: row.id },
+        data: {
+          status: 'done',
+          processedAt: new Date(),
+          lockedAt: null,
+          lockedBy: null,
+          lastError: null,
+        },
+      });
       done++;
     } catch (e) {
       const attempts = row.attempts + 1;

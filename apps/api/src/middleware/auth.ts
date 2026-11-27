@@ -62,7 +62,8 @@ export const requireAuth: RequestHandler = (req, _res, next) => {
 
 export const requireVerifiedEmail: RequestHandler = (req, _res, next) => {
   if (!req.auth) return next(new AppError('AUTH_REQUIRED'));
-  if (!req.auth.emailVerified) return next(new AppError('EMAIL_NOT_VERIFIED', 'Verify your email address first.'));
+  if (!req.auth.emailVerified)
+    return next(new AppError('EMAIL_NOT_VERIFIED', 'Verify your email address first.'));
   next();
 };
 

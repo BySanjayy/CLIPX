@@ -6,7 +6,13 @@ import { backoffMs, relayOnce } from './relay';
 
 let tdb: TestDatabase;
 let db: PrismaClient;
-const opts = { workerId: 'test', batchSize: 10, maxAttempts: 2, leaseMs: 60_000, webOrigin: 'http://localhost:3000' };
+const opts = {
+  workerId: 'test',
+  batchSize: 10,
+  maxAttempts: 2,
+  leaseMs: 60_000,
+  webOrigin: 'http://localhost:3000',
+};
 
 beforeAll(async () => {
   tdb = await startTestDatabase();
@@ -25,7 +31,12 @@ const memory = (): EmailTransport & { sent: EmailMessage[] } => {
 describe('outbox relay', () => {
   it('delivers pending emails once and marks them done', async () => {
     const ev = await db.outboxEvent.create({
-      data: { topic: 'email.verification_requested', aggregateType: 'user', aggregateId: 'u1', payload: { email: 'a@example.com', token: 'tok_abc', displayName: 'Asha' } },
+      data: {
+        topic: 'email.verification_requested',
+        aggregateType: 'user',
+        aggregateId: 'u1',
+        payload: { email: 'a@example.com', token: 'tok_abc', displayName: 'Asha' },
+      },
     });
     const t = memory();
     expect(await relayOnce(db, t, opts)).toEqual({ done: 1, failed: 0 });
@@ -38,9 +49,18 @@ describe('outbox relay', () => {
 
   it('retries with backoff, then marks failed without storing the payload in the error', async () => {
     const ev = await db.outboxEvent.create({
-      data: { topic: 'email.password_reset_requested', aggregateType: 'user', aggregateId: 'u2', payload: { email: 'b@example.com', token: 'secret-token' } },
+      data: {
+        topic: 'email.password_reset_requested',
+        aggregateType: 'user',
+        aggregateId: 'u2',
+        payload: { email: 'b@example.com', token: 'secret-token' },
+      },
     });
-    const broken: EmailTransport = { send: async () => { throw new Error('SMTP down'); } };
+    const broken: EmailTransport = {
+      send: async () => {
+        throw new Error('SMTP down');
+      },
+    };
     await relayOnce(db, broken, opts);
     let row = await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } });
     expect(row).toMatchObject({ status: 'pending', attempts: 1, lastError: 'SMTP down' });
@@ -53,14 +73,26 @@ describe('outbox relay', () => {
   });
 
   it('leaves topics it does not own untouched', async () => {
-    const ev = await db.outboxEvent.create({ data: { topic: 'ledger.something', aggregateType: 'x', aggregateId: '1', payload: {} } });
+    const ev = await db.outboxEvent.create({
+      data: { topic: 'ledger.something', aggregateType: 'x', aggregateId: '1', payload: {} },
+    });
     await relayOnce(db, memory(), opts);
-    expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe('pending');
+    expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe(
+      'pending',
+    );
   });
 
   it('reclaims rows abandoned by a crashed worker', async () => {
     const ev = await db.outboxEvent.create({
-      data: { topic: 'email.password_changed_notice', aggregateType: 'user', aggregateId: 'nobody', payload: { email: 'c@example.com' }, status: 'processing', lockedAt: new Date(Date.now() - 10 * 60_000), lockedBy: 'dead' },
+      data: {
+        topic: 'email.password_changed_notice',
+        aggregateType: 'user',
+        aggregateId: 'nobody',
+        payload: { email: 'c@example.com' },
+        status: 'processing',
+        lockedAt: new Date(Date.now() - 10 * 60_000),
+        lockedBy: 'dead',
+      },
     });
     await relayOnce(db, memory(), opts);
     expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe('done');
@@ -69,7 +101,13 @@ describe('outbox relay', () => {
 
 describe('email rendering and backoff', () => {
   it('renders known topics and ignores unknown ones', () => {
-    expect(renderEmail('email.organization_invitation', { email: 'x@y.in', token: 't', organizationName: 'Acme', role: 'brand_admin' }, 'http://w')?.text).toContain('brand admin');
+    expect(
+      renderEmail(
+        'email.organization_invitation',
+        { email: 'x@y.in', token: 't', organizationName: 'Acme', role: 'brand_admin' },
+        'http://w',
+      )?.text,
+    ).toContain('brand admin');
     expect(renderEmail('unknown.topic', { email: 'x@y.in' }, 'http://w')).toBeNull();
   });
   it('backs off exponentially with a cap', () => {

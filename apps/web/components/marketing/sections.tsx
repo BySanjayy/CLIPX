@@ -2,7 +2,14 @@ import Link from 'next/link';
 import { Button, Card, Container, cn } from '@clipx/ui';
 import type { LucideIcon } from 'lucide-react';
 
-export function PageHero({ eyebrow, title, lead, primary, secondary, className }: {
+export function PageHero({
+  eyebrow,
+  title,
+  lead,
+  primary,
+  secondary,
+  className,
+}: {
   eyebrow?: string;
   title: string;
   lead: string;
@@ -13,8 +20,14 @@ export function PageHero({ eyebrow, title, lead, primary, secondary, className }
   return (
     <section className={cn('border-b border-line bg-surface', className)}>
       <Container className="flex flex-col gap-6 py-16 sm:py-20 lg:py-24">
-        {eyebrow && <p className="text-sm font-semibold uppercase tracking-wide text-primary-ink">{eyebrow}</p>}
-        <h1 className="max-w-3xl text-4xl font-bold tracking-tight text-fg sm:text-5xl lg:text-6xl">{title}</h1>
+        {eyebrow && (
+          <p className="text-sm font-semibold uppercase tracking-wide text-primary-ink">
+            {eyebrow}
+          </p>
+        )}
+        <h1 className="max-w-3xl text-4xl font-bold tracking-tight text-fg sm:text-5xl lg:text-6xl">
+          {title}
+        </h1>
         <p className="max-w-2xl text-lg text-fg-secondary">{lead}</p>
         {(primary || secondary) && (
           <div className="flex flex-wrap gap-3">
@@ -41,7 +54,15 @@ export interface Feature {
   body: string;
 }
 
-export function FeatureGrid({ title, intro, features }: { title: string; intro?: string; features: Feature[] }) {
+export function FeatureGrid({
+  title,
+  intro,
+  features,
+}: {
+  title: string;
+  intro?: string;
+  features: Feature[];
+}) {
   return (
     <section>
       <Container className="py-16">
@@ -61,7 +82,13 @@ export function FeatureGrid({ title, intro, features }: { title: string; intro?:
   );
 }
 
-export function Steps({ title, steps }: { title: string; steps: { title: string; body: string }[] }) {
+export function Steps({
+  title,
+  steps,
+}: {
+  title: string;
+  steps: { title: string; body: string }[];
+}) {
   return (
     <section className="bg-surface">
       <Container className="py-16">
@@ -69,7 +96,10 @@ export function Steps({ title, steps }: { title: string; steps: { title: string;
         <ol className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
           {steps.map((s, i) => (
             <li key={s.title} className="flex flex-col gap-2">
-              <span className="flex size-9 items-center justify-center rounded-full bg-primary-light text-sm font-bold text-primary-ink" aria-hidden>
+              <span
+                className="flex size-9 items-center justify-center rounded-full bg-primary-light text-sm font-bold text-primary-ink"
+                aria-hidden
+              >
                 {i + 1}
               </span>
               <h3 className="font-semibold text-fg">{s.title}</h3>
@@ -82,7 +112,17 @@ export function Steps({ title, steps }: { title: string; steps: { title: string;
   );
 }
 
-export function CtaBand({ title, body, href, label }: { title: string; body: string; href: string; label: string }) {
+export function CtaBand({
+  title,
+  body,
+  href,
+  label,
+}: {
+  title: string;
+  body: string;
+  href: string;
+  label: string;
+}) {
   return (
     <section>
       <Container className="py-16">

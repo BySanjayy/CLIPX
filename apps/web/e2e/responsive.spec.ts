@@ -3,7 +3,16 @@ import { expect, test } from '@playwright/test';
 
 /** The nine mandatory test widths (MS §7, D-006). */
 const VIEWPORTS = [320, 375, 390, 480, 768, 1024, 1280, 1440, 1920];
-const PAGES = ['/', '/creators', '/brands', '/pricing', '/how-it-works', '/login', '/register', '/register/creator'];
+const PAGES = [
+  '/',
+  '/creators',
+  '/brands',
+  '/pricing',
+  '/how-it-works',
+  '/login',
+  '/register',
+  '/register/creator',
+];
 
 for (const width of VIEWPORTS) {
   test(`no horizontal overflow and visible heading at ${width}px`, async ({ page }) => {
@@ -11,7 +20,9 @@ for (const width of VIEWPORTS) {
     for (const path of PAGES) {
       await page.goto(path);
       await expect(page.locator('h1').first(), `${path} h1 @${width}`).toBeVisible();
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
       expect(overflow, `${path} overflows by ${overflow}px at ${width}px`).toBeLessThanOrEqual(0);
     }
   });
@@ -32,8 +43,14 @@ for (const path of ['/', '/creators', '/pricing', '/login', '/register/creator',
     // Reduced motion: audit final colours, not mid-animation frames (entrance fades lower contrast).
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(path);
-    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-    const serious = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    const serious = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(
+      serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+    ).toEqual([]);
   });
 }

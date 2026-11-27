@@ -24,18 +24,34 @@ export function TeamScreen() {
   const [role, setRole] = useState<(typeof ORG_ROLES)[number]>('brand_member');
   const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const invite = useMutation({
-    mutationFn: () => api(`/organizations/${orgId}/invitations`, { method: 'POST', body: { email, role }, headers: { 'Idempotency-Key': idempotencyKey() } }),
+    mutationFn: () =>
+      api(`/organizations/${orgId}/invitations`, {
+        method: 'POST',
+        body: { email, role },
+        headers: { 'Idempotency-Key': idempotencyKey() },
+      }),
     onSuccess: () => {
       setMsg({ tone: 'success', text: `Invitation sent to ${email}.` });
       setEmail('');
       void qc.invalidateQueries({ queryKey: ['members', orgId] });
     },
-    onError: (e) => setMsg({ tone: 'danger', text: e instanceof ApiError ? e.message : 'Could not send invitation.' }),
+    onError: (e) =>
+      setMsg({
+        tone: 'danger',
+        text: e instanceof ApiError ? e.message : 'Could not send invitation.',
+      }),
   });
 
-  if (!orgId) return <EmptyState title="No organization selected" description="Switch to a brand workspace from the top bar." />;
+  if (!orgId)
+    return (
+      <EmptyState
+        title="No organization selected"
+        description="Switch to a brand workspace from the top bar."
+      />
+    );
   if (perms.isLoading) return <Skeleton className="h-40" />;
-  if (!can('org:members:read')) return <Alert tone="info">Your role cannot view the team list.</Alert>;
+  if (!can('org:members:read'))
+    return <Alert tone="info">Your role cannot view the team list.</Alert>;
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
@@ -52,14 +68,27 @@ export function TeamScreen() {
           >
             <div className="flex-1">
               <Field id="invite-email" label="Invite by email">
-                {(p) => <Input {...p} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
+                {(p) => (
+                  <Input
+                    {...p}
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                )}
               </Field>
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="invite-role" className="text-sm font-medium text-fg">
                 Role
               </label>
-              <select id="invite-role" className="h-10 rounded-control border border-line-control bg-surface px-3 text-sm text-fg" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
+              <select
+                id="invite-role"
+                className="h-10 rounded-control border border-line-control bg-surface px-3 text-sm text-fg"
+                value={role}
+                onChange={(e) => setRole(e.target.value as typeof role)}
+              >
                 {['brand_admin', 'brand_moderator', 'brand_analyst', 'brand_member'].map((r) => (
                   <option key={r} value={r}>
                     {roleLabel(r)}
@@ -97,11 +126,19 @@ export function TeamScreen() {
 
 export function OrganizationsScreen() {
   const qc = useQueryClient();
-  const orgs = useQuery({ queryKey: ['organizations'], queryFn: () => api<OrganizationDto[]>('/organizations') });
+  const orgs = useQuery({
+    queryKey: ['organizations'],
+    queryFn: () => api<OrganizationDto[]>('/organizations'),
+  });
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => api<OrganizationDto>('/organizations', { method: 'POST', body: { name, type: 'brand' }, headers: { 'Idempotency-Key': idempotencyKey() } }),
+    mutationFn: () =>
+      api<OrganizationDto>('/organizations', {
+        method: 'POST',
+        body: { name, type: 'brand' },
+        headers: { 'Idempotency-Key': idempotencyKey() },
+      }),
     onSuccess: () => {
       setName('');
       void qc.invalidateQueries();
@@ -122,7 +159,15 @@ export function OrganizationsScreen() {
         >
           <div className="flex-1">
             <Field id="org-name" label="New brand organization" error={error ?? undefined}>
-              {(p) => <Input {...p} required minLength={2} value={name} onChange={(e) => setName(e.target.value)} />}
+              {(p) => (
+                <Input
+                  {...p}
+                  required
+                  minLength={2}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              )}
             </Field>
           </div>
           <Button type="submit" loading={create.isPending}>

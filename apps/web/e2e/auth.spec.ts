@@ -30,10 +30,14 @@ test('login shows one generic error for bad credentials', async ({ page }) => {
   await page.getByLabel('Email').fill('nobody-e2e@example.com');
   await page.getByLabel('Password').fill('not the password');
   await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('alert').first()).toContainText('The email or password is incorrect.');
+  await expect(page.getByRole('alert').first()).toContainText(
+    'The email or password is incorrect.',
+  );
 });
 
-test('creator signs up, verifies email, lands in the dark creator shell, and logs out', async ({ page }) => {
+test('creator signs up, verifies email, lands in the dark creator shell, and logs out', async ({
+  page,
+}) => {
   const email = `e2e-${Date.now()}@example.com`;
   await page.goto('/register/creator');
   await page.getByRole('button', { name: 'Create account' }).click();
@@ -58,7 +62,14 @@ test('creator signs up, verifies email, lands in the dark creator shell, and log
   await expect(page.getByText('This device')).toBeVisible();
 
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
-  expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`)).toEqual([]);
+  expect(
+    results.violations
+      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map(
+        (v) =>
+          `${v.id}: ${v.nodes.map((n) => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`,
+      ),
+  ).toEqual([]);
 
   // Theme preference is saved to the account (D-007).
   await page.getByRole('button', { name: 'Light' }).click();

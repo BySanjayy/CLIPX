@@ -13,9 +13,13 @@ export function AccountSettings() {
   const me = useMe();
   const qc = useQueryClient();
   const router = useRouter();
-  const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<SessionInfo[]>('/auth/sessions') });
+  const sessions = useQuery({
+    queryKey: ['sessions'],
+    queryFn: () => api<SessionInfo[]>('/auth/sessions'),
+  });
   const setTheme = useMutation({
-    mutationFn: (themePreference: 'system' | 'light' | 'dark') => api('/me', { method: 'PATCH', body: { themePreference } }),
+    mutationFn: (themePreference: 'system' | 'light' | 'dark') =>
+      api('/me', { method: 'PATCH', body: { themePreference } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['me'] }),
   });
   const revoke = useMutation({
@@ -36,7 +40,13 @@ export function AccountSettings() {
         <fieldset className="flex flex-wrap gap-2">
           <legend className="sr-only">Theme</legend>
           {(['system', 'light', 'dark'] as const).map((t) => (
-            <Button key={t} variant={me.data?.themePreference === t ? 'primary' : 'secondary'} size="sm" aria-pressed={me.data?.themePreference === t} onClick={() => setTheme.mutate(t)}>
+            <Button
+              key={t}
+              variant={me.data?.themePreference === t ? 'primary' : 'secondary'}
+              size="sm"
+              aria-pressed={me.data?.themePreference === t}
+              onClick={() => setTheme.mutate(t)}
+            >
               {t === 'system' ? 'Workspace default' : t[0]!.toUpperCase() + t.slice(1)}
             </Button>
           ))}
@@ -54,13 +64,22 @@ export function AccountSettings() {
           {sessions.data?.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-fg">{s.userAgent ?? 'Unknown device'}</p>
-                <p className="text-xs text-fg-muted">Last active {formatIst(new Date(s.lastUsedAt))} IST</p>
+                <p className="truncate text-sm font-medium text-fg">
+                  {s.userAgent ?? 'Unknown device'}
+                </p>
+                <p className="text-xs text-fg-muted">
+                  Last active {formatIst(new Date(s.lastUsedAt))} IST
+                </p>
               </div>
               {s.current ? (
                 <Badge tone="success">This device</Badge>
               ) : (
-                <Button variant="secondary" size="sm" loading={revoke.isPending && revoke.variables === s.id} onClick={() => revoke.mutate(s.id)}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={revoke.isPending && revoke.variables === s.id}
+                  onClick={() => revoke.mutate(s.id)}
+                >
                   Sign out
                 </Button>
               )}
@@ -68,7 +87,9 @@ export function AccountSettings() {
           ))}
         </ul>
       </Card>
-      <p className="text-xs text-fg-muted">Two-factor authentication, phone verification and Google sign-in are not available yet.</p>
+      <p className="text-xs text-fg-muted">
+        Two-factor authentication, phone verification and Google sign-in are not available yet.
+      </p>
     </div>
   );
 }
