@@ -102,12 +102,12 @@ export const createApplicationSchema = z.strictObject({
 export type CreateApplicationRequest = z.infer<typeof createApplicationSchema>;
 
 export const applicationDecisionSchema = z.strictObject({
-  expectedVersion: z.number().int().min(1),
+  expectedVersion: z.number().int().min(1).max(2_147_483_647),
   reason: z.string().trim().max(500).optional(),
 });
 
 export const withdrawApplicationSchema = z.strictObject({
-  expectedVersion: z.number().int().min(1).optional(),
+  expectedVersion: z.number().int().min(1).max(2_147_483_647).optional(),
 });
 
 export const applicationListQuerySchema = z.strictObject({

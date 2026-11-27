@@ -56,4 +56,10 @@ export type PageQuery = z.infer<typeof pageQuerySchema>;
 /** Money on the wire: integer paise as a decimal string (D-012). */
 export const moneyStringSchema = z
   .string()
-  .regex(/^-?(0|[1-9][0-9]*)$/, 'Money must be an integer amount of paise as a string');
+  .regex(/^-?(0|[1-9][0-9]{0,18})$/, 'Money must be an integer amount of paise as a string')
+  .refine((v) => {
+    // Runs even when the format check failed, so never throw on non-numeric input.
+    if (!/^-?\d+$/.test(v)) return true;
+    const n = BigInt(v);
+    return n <= 9_223_372_036_854_775_807n && n >= -9_223_372_036_854_775_808n;
+  }, 'Amount is out of range (int64 paise)');

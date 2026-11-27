@@ -1,3 +1,4 @@
+import { platformStaffActorIds } from '../../lib/actors';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
@@ -366,7 +367,7 @@ export function campaignRoutes(ctx: AppContext): Router {
     const rows = await ctx.db.campaignMember.findMany({
       where: { campaignId: id, ...(status ? { status } : {}) },
       include: {
-        creator: { select: { displayName: true, creatorProfile: { select: { handle: true } } } },
+        creator: { select: { creatorProfile: { select: { handle: true, displayName: true } } } },
         acceptedRuleVersion: { select: { versionNumber: true } },
       },
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
@@ -381,7 +382,8 @@ export function campaignRoutes(ctx: AppContext): Router {
       page.map((m) => ({
         id: m.id,
         creatorId: m.creatorId,
-        displayName: m.creator.displayName,
+        displayName:
+          m.creator.creatorProfile?.displayName ?? m.creator.creatorProfile?.handle ?? 'Creator',
         handle: m.creator.creatorProfile?.handle ?? null,
         status: m.status,
         joinedVia: m.joinedVia,
@@ -395,8 +397,11 @@ export function campaignRoutes(ctx: AppContext): Router {
 
   r.get('/:id/activity', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign, org } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
     const { limit, cursor } = parse(pageQuery, req.query);
+    // Same rule as the organization feed: before/after snapshots only for direct members
+    // who can change the organization; never IP or user agent.
+    const showSnapshots = org.via === 'member' && org.permissions.has('org:update');
     const rows = await ctx.db.auditLog.findMany({
       where: { entityType: 'campaign', entityId: id },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -424,6 +429,9 @@ export function campaignRoutes(ctx: AppContext): Router {
         })
       ).map((u) => [u.id, u.displayName]),
     );
+    // Platform staff outside this organization render as "Platform team" (no id).
+    const staffIds = await platformStaffActorIds(ctx.db, actorIds, campaign.organizationId);
+    const isStaff = (uid: string) => staffIds.has(uid);
     send(
       req,
       res,
@@ -431,16 +439,18 @@ export function campaignRoutes(ctx: AppContext): Router {
       page.map((a) => ({
         id: a.id,
         action: a.action,
-        actor: a.actorUserId
-          ? {
-              userId: a.actorUserId,
-              displayName: actors.get(a.actorUserId) ?? null,
-              type: a.actorType,
-            }
-          : { userId: null, displayName: null, type: a.actorType },
-        before: a.before,
-        after: a.after,
-        metadata: a.metadata,
+        actor: !a.actorUserId
+          ? { userId: null, displayName: null, type: a.actorType }
+          : isStaff(a.actorUserId)
+            ? { userId: null, displayName: 'Platform team', type: 'staff' }
+            : {
+                userId: a.actorUserId,
+                displayName: actors.get(a.actorUserId) ?? null,
+                type: a.actorType,
+              },
+        before: showSnapshots ? a.before : null,
+        after: showSnapshots ? a.after : null,
+        metadata: showSnapshots ? a.metadata : null,
         createdAt: iso(a.createdAt),
       })),
       { limit, nextCursor: rows.length > limit ? page[page.length - 1]!.id : null },
@@ -453,7 +463,7 @@ export function campaignRoutes(ctx: AppContext): Router {
     const members = await ctx.db.campaignMember.findMany({
       where: { campaignId: id },
       include: {
-        creator: { select: { displayName: true, creatorProfile: { select: { handle: true } } } },
+        creator: { select: { creatorProfile: { select: { handle: true, displayName: true } } } },
         acceptedRuleVersion: { select: { versionNumber: true } },
       },
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
@@ -475,7 +485,7 @@ export function campaignRoutes(ctx: AppContext): Router {
         [
           m.id,
           m.creatorId,
-          m.creator.displayName,
+          m.creator.creatorProfile?.displayName ?? m.creator.creatorProfile?.handle ?? 'Creator',
           m.creator.creatorProfile?.handle ?? '',
           m.status,
           m.joinedVia,

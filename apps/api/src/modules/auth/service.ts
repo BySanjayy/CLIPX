@@ -256,11 +256,23 @@ export async function refresh(
       if (claimed.count === 0) {
         // Grace window (D-019): two tabs refreshing at once present the same token. If it was
         // rotated moments ago and its successor is still unused, issue another successor.
+        // Serialize concurrent replays of the same token, then allow ONE grace sibling only:
+        // any further replay is treated as reuse and revokes the session (D-019).
+        await tx.$queryRaw`SELECT id FROM refresh_tokens WHERE id = ${row.id}::uuid FOR UPDATE`;
         const current = await tx.refreshToken.findUnique({
           where: { id: row.id },
           include: { replacedBy: true },
         });
+        const siblingsIssued = await tx.auditLog.count({
+          where: {
+            action: 'auth.refresh_grace',
+            entityType: 'auth_session',
+            entityId: row.sessionId,
+            metadata: { path: ['refreshTokenId'], equals: row.id },
+          },
+        });
         const graceful =
+          siblingsIssued === 0 &&
           current?.usedAt &&
           now.getTime() - current.usedAt.getTime() <= REFRESH_GRACE_MS &&
           current.replacedBy &&
@@ -280,6 +292,7 @@ export async function refresh(
             entityId: row.sessionId,
             actorUserId: row.session.userId,
             actorType: 'system',
+            metadata: { refreshTokenId: row.id },
           });
           const accessToken = await signAccessToken(
             { sub: row.session.userId, sid: row.sessionId },

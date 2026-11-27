@@ -190,14 +190,14 @@ export const createCampaignSchema = z.strictObject({
 
 /** Step 8 (MS §15): acceptances required to submit for review. */
 export const submitForReviewSchema = z.strictObject({
-  expectedVersion: z.number().int().min(1),
+  expectedVersion: z.number().int().min(1).max(2_147_483_647),
   acceptContentRights: z.literal(true, { error: 'Confirm the content rights to continue' }),
   acceptCampaignPolicy: z.literal(true, { error: 'Accept the campaign policy to continue' }),
   acceptCommercialTerms: z.literal(true, { error: 'Accept the commercial terms to continue' }),
 });
 
 export const transitionSchema = z.strictObject({
-  expectedVersion: z.number().int().min(1),
+  expectedVersion: z.number().int().min(1).max(2_147_483_647),
   reason: z.string().trim().max(1000).optional(),
 });
 

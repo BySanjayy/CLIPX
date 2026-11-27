@@ -23,7 +23,7 @@ import { audit, outbox } from '../../lib/audit';
 import { AppError } from '../../lib/http';
 import { recordAcceptances } from '../../lib/legal';
 import { notify, type NotificationType } from '../../lib/notify';
-import { effectiveOrgAccess, type OrgAccess } from '../../lib/org-access';
+import { effectiveOrgAccess, hasOrgAffiliation, type OrgAccess } from '../../lib/org-access';
 import {
   builderStatus,
   isBuilderComplete,
@@ -284,7 +284,11 @@ async function requireUsableFile(
   field: string,
 ) {
   const f = await tx.file.findFirst({ where: { id: fileId, deletedAt: null } });
-  if (!f || (f.organizationId !== organizationId && f.ownerUserId !== userId)) {
+  const usable =
+    f &&
+    (f.organizationId === organizationId ||
+      (f.organizationId === null && f.ownerUserId === userId));
+  if (!usable) {
     throw new AppError('VALIDATION_FAILED', undefined, { fields: { [field]: 'File not found' } });
   }
   if (f.scanStatus !== 'clean') {
@@ -479,6 +483,17 @@ export async function saveDraft(
     },
   });
   if (r.count !== 1) throw versionErr(c.version + 1);
+
+  if (
+    c.visibility === 'PRIVATE' &&
+    data.visibility !== undefined &&
+    data.visibility !== 'PRIVATE'
+  ) {
+    await tx.campaignInvitation.updateMany({
+      where: { campaignId: c.id, status: 'PENDING' },
+      data: { status: 'REVOKED' },
+    });
+  }
 
   if (reqs) {
     const values = Object.fromEntries(
@@ -994,7 +1009,10 @@ export async function assertIndependentReviewer(
 ) {
   // Direct membership or delegated agency access both count (read through the transaction).
   const inTx = { ...ctx, db: tx as unknown as PrismaClient };
-  if (await effectiveOrgAccess(inTx, reviewerId, c.organizationId)) {
+  if (
+    (await effectiveOrgAccess(inTx, reviewerId, c.organizationId)) ||
+    (await hasOrgAffiliation(tx, reviewerId, c.organizationId))
+  ) {
     throw new AppError(
       'PERMISSION_DENIED',
       'You cannot review a campaign of an organization you belong to.',

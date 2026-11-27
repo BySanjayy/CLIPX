@@ -1,3 +1,4 @@
+import { hasOrgAffiliation } from '../../lib/org-access';
 import type { Request } from 'express';
 import type { z } from 'zod';
 import {
@@ -69,13 +70,7 @@ export async function createFeatured(
     throw new AppError('CAMPAIGN_NOT_ACTIVE', 'Only active campaigns can be featured.');
   }
   // Conflict of interest (as D-026 for approvals): no featuring of your own organization's campaign.
-  const ownOrg = await ctx.db.organizationMember.findUnique({
-    where: {
-      organizationId_userId: { organizationId: campaign.organizationId, userId: req.auth!.userId },
-    },
-    select: { id: true },
-  });
-  if (ownOrg) {
+  if (await hasOrgAffiliation(ctx.db, req.auth!.userId, campaign.organizationId)) {
     throw new AppError(
       'PERMISSION_DENIED',
       'You cannot feature a campaign of an organization you belong to.',

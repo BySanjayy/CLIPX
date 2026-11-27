@@ -68,28 +68,61 @@ export async function effectiveOrgAccess(
       permissions: orgPermissions(role),
     };
   }
-  const delegated = await ctx.db.agencyClient.findFirst({
+  // Only agency memberships that carry delegation (owner/manager) count; when the user is in
+  // several agencies serving this client, the strongest role wins (no false denial).
+  const delegating = { userId, role: { key: { in: ['agency_owner', 'agency_manager'] } } };
+  const candidates = await ctx.db.agencyClient.findMany({
     where: {
       clientOrgId: organizationId,
       status: 'active',
       client: { status: 'active' },
-      agency: { status: 'active', members: { some: { userId } } },
+      agency: { status: 'active', members: { some: delegating } },
     },
     include: {
-      agency: { include: { members: { where: { userId }, include: { role: true } } } },
+      agency: { include: { members: { where: delegating, include: { role: true } } } },
     },
+    orderBy: { id: 'asc' },
+    take: 20,
   });
-  const agencyRole = delegated?.agency.members[0]?.role.key;
-  if (agencyRole === 'agency_owner' || agencyRole === 'agency_manager') {
+  const ranked = candidates
+    .map((c) => ({ c, role: c.agency.members[0]?.role.key }))
+    .sort((a, b) => (a.role === 'agency_owner' ? 0 : 1) - (b.role === 'agency_owner' ? 0 : 1));
+  const delegated = ranked[0]?.c;
+  const agencyRole = ranked[0]?.role;
+  if (delegated && (agencyRole === 'agency_owner' || agencyRole === 'agency_manager')) {
     return {
       organizationId,
       role: agencyRole,
       via: 'agency',
-      agencyOrganizationId: delegated!.agencyOrgId,
+      agencyOrganizationId: delegated.agencyOrgId,
       permissions: new Set(AGENCY_DELEGATED_PERMISSIONS[agencyRole]),
     };
   }
   return null;
+}
+
+/**
+ * Conflict-of-interest test for platform staff actions (approvals, featuring): ANY tie to the
+ * organization counts: direct membership in any role or status, or membership in any role of
+ * an agency with a current or pending relationship to it. Broader than effectiveOrgAccess.
+ */
+export async function hasOrgAffiliation(
+  db: Pick<AppContext['db'], 'organizationMember' | 'agencyClient'>,
+  userId: string,
+  organizationId: string,
+): Promise<boolean> {
+  const [direct, viaAgency] = await Promise.all([
+    db.organizationMember.findFirst({ where: { organizationId, userId }, select: { id: true } }),
+    db.agencyClient.findFirst({
+      where: {
+        clientOrgId: organizationId,
+        status: { in: ['active', 'invited'] },
+        agency: { members: { some: { userId } } },
+      },
+      select: { id: true },
+    }),
+  ]);
+  return !!(direct || viaAgency);
 }
 
 /** 404 for non-members (no existence leak), 403 for members lacking the permission. */

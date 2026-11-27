@@ -114,6 +114,25 @@ const NOT_ACCEPTING = [
  * date has passed. A5: PENDING applications -> EXPIRED when their `expires_at` passed or the
  * campaign is no longer ACTIVE.
  */
+/**
+ * Marks PENDING campaign invitations past expires_at as EXPIRED (guarded bulk UPDATE, so
+ * duplicate runs are harmless). Access checks already ignore expired rows; this keeps stored
+ * state and the one-pending-per-creator index accurate.
+ */
+export function campaignInvitationExpiryJob(): JobHandler {
+  return {
+    name: 'campaign-invitation-expiry',
+    intervalMs: 300_000,
+    async runOnce(db, now) {
+      const r = await db.campaignInvitation.updateMany({
+        where: { status: 'PENDING', expiresAt: { lte: now } },
+        data: { status: 'EXPIRED' },
+      });
+      return { processed: r.count };
+    },
+  };
+}
+
 export function campaignExpirationJob(): JobHandler {
   return {
     name: 'campaign-expiration',

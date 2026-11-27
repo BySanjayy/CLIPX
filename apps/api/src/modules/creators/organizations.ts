@@ -1,3 +1,4 @@
+import { platformStaffActorIds } from '../../lib/actors';
 import type { Request } from 'express';
 import type { BrandDto, createBrandSchema, updateBrandSchema } from '@clipx/contracts';
 import type { Prisma, Tx } from '@clipx/database';
@@ -176,6 +177,7 @@ export async function listActivity(
       })
     ).map((u) => [u.id, u.displayName]),
   );
+  const staffIds = await platformStaffActorIds(ctx.db, actorIds, access.organizationId);
   return {
     items: page.map((r) => ({
       id: r.id,
@@ -183,9 +185,11 @@ export async function listActivity(
       entityType: r.entityType,
       entityId: r.entityId,
       actorType: r.actorType,
-      actor: r.actorUserId
-        ? { userId: r.actorUserId, displayName: actors.get(r.actorUserId) ?? null }
-        : null,
+      actor: !r.actorUserId
+        ? null
+        : staffIds.has(r.actorUserId)
+          ? { userId: null, displayName: 'Platform team' }
+          : { userId: r.actorUserId, displayName: actors.get(r.actorUserId) ?? null },
       createdAt: iso(r.createdAt),
       ...(showSnapshots ? { before: r.before, after: r.after, metadata: r.metadata } : {}),
     })),

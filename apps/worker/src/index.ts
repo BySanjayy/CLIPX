@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import { pino } from 'pino';
 import { loadServerEnv } from '@clipx/config';
 import { createPrismaClient } from '@clipx/database';
-import { campaignExpirationJob, campaignSchedulingJob } from './campaign-jobs';
+import {
+  campaignExpirationJob,
+  campaignInvitationExpiryJob,
+  campaignSchedulingJob,
+} from './campaign-jobs';
 import { fileTransport, smtpTransport } from './email';
 import { PollingScheduler } from './jobs';
 import { relayOnce } from './relay';
@@ -34,6 +38,7 @@ const scheduler = new PollingScheduler([
   outboxRetentionJob,
   campaignSchedulingJob(env),
   campaignExpirationJob(),
+  campaignInvitationExpiryJob(),
 ]);
 
 async function loop() {

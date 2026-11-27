@@ -273,8 +273,12 @@ describe('creators, activity and export', () => {
     const tricky = await h.db.user.create({
       data: {
         email: 'tricky@example.com',
-        displayName: '=HYPERLINK("http://x")',
+        displayName: 'Account name (never exported)',
         passwordHash: 'x',
+        // Brand-facing outputs use the public profile name (security review F3).
+        creatorProfile: {
+          create: { displayName: '=HYPERLINK("http://x")', niches: [], languages: [] },
+        },
       },
     });
     await h.db.campaignMember.create({

@@ -2,7 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadServerEnv } from '@clipx/config';
 import { createPrismaClient, type PrismaClient } from '@clipx/database';
 import { startTestDatabase, type TestDatabase } from '@clipx/database/testing';
-import { campaignExpirationJob, campaignSchedulingJob } from './campaign-jobs';
+import {
+  campaignExpirationJob,
+  campaignInvitationExpiryJob,
+  campaignSchedulingJob,
+} from './campaign-jobs';
 import { PollingScheduler } from './jobs';
 
 let tdb: TestDatabase;
@@ -208,6 +212,29 @@ describe('campaign-expiration (C10, C11, A5)', () => {
     }
     const audit = await db.auditLog.findFirstOrThrow({ where: { entityId: onClosed.id } });
     expect(audit.metadata).toMatchObject({ reason: 'campaign is cancelled' });
+    expect((await job.runOnce(db, new Date())).processed).toBe(0);
+  });
+});
+
+describe('campaign-invitation-expiry (security review F1)', () => {
+  it('expires only PENDING invitations past expires_at; repeat runs are no-ops', async () => {
+    const c = await campaign({ visibility: 'PRIVATE', status: 'ACTIVE' });
+    const past = new Date(Date.now() - 60_000);
+    const future = new Date(Date.now() + 86_400_000);
+    const mk = (tokenHash: string, expiresAt: Date, status: 'PENDING' | 'ACCEPTED' = 'PENDING') =>
+      db.campaignInvitation.create({
+        data: { campaignId: c.id, type: 'LINK', tokenHash, expiresAt, status, createdById: userId },
+      });
+    const stale = await mk('a'.repeat(64), past);
+    const fresh = await mk('b'.repeat(64), future);
+    const used = await mk('c'.repeat(64), past, 'ACCEPTED');
+    const job = campaignInvitationExpiryJob();
+    expect((await job.runOnce(db, new Date())).processed).toBe(1);
+    const by = async (id: string) =>
+      (await db.campaignInvitation.findUniqueOrThrow({ where: { id } })).status;
+    expect(await by(stale.id)).toBe('EXPIRED');
+    expect(await by(fresh.id)).toBe('PENDING');
+    expect(await by(used.id)).toBe('ACCEPTED');
     expect((await job.runOnce(db, new Date())).processed).toBe(0);
   });
 });

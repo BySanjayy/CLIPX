@@ -87,6 +87,11 @@ export async function admitCreator(
   if (input.openJoin && facts.visibility === 'APPLICATION_ONLY') {
     throw new AppError('APPLICATION_REQUIRED', 'This campaign requires an application.');
   }
+  if (input.invitationId && facts.visibility !== 'PRIVATE') {
+    // Invitations exist only for private campaigns; after a visibility change they must not
+    // bypass the application step (APPLICATION_ONLY) or any other join rule.
+    throw new AppError('CONFLICT', 'This invitation is no longer valid.');
+  }
   if (input.openJoin && facts.visibility === 'PRIVATE' && !input.invitationId) {
     throw new AppError('NOT_FOUND');
   }

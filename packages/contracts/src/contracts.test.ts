@@ -22,6 +22,9 @@ describe('money string', () => {
     expect(moneyStringSchema.safeParse('5000000').success).toBe(true);
     expect(moneyStringSchema.safeParse('50.00').success).toBe(false);
     expect(moneyStringSchema.safeParse('007').success).toBe(false);
+    expect(moneyStringSchema.safeParse('99999999999999999999').success).toBe(false);
+    expect(moneyStringSchema.safeParse('9223372036854775807').success).toBe(true);
+    expect(moneyStringSchema.safeParse('abc').success).toBe(false);
   });
 });
 

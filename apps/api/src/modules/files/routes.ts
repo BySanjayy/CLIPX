@@ -71,6 +71,19 @@ export function fileRoutes(ctx: AppContext): Router {
       if (q.organizationId) {
         const access = await effectiveOrgAccess(ctx, req.auth!.userId, q.organizationId);
         if (!access) throw new AppError('NOT_FOUND');
+        // Writing into an organization's storage needs a write permission (not read-only roles).
+        if (
+          !access.permissions.has('campaign:update') &&
+          !access.permissions.has('org:brands:manage')
+        ) {
+          throw new AppError('PERMISSION_DENIED');
+        }
+      }
+      let originalName = 'file';
+      try {
+        originalName = safeFilename(decodeURIComponent(req.get('x-filename') ?? 'file'));
+      } catch {
+        originalName = 'file'; // malformed percent-encoding: never a 500, never an orphan blob
       }
       const stored = await storage().put(body, q.purpose);
       const scan = await scanner(ctx).scan(body);
@@ -81,7 +94,7 @@ export function fileRoutes(ctx: AppContext): Router {
             organizationId: q.organizationId ?? null,
             purpose: q.purpose,
             storageKey: stored.storageKey,
-            originalName: safeFilename(decodeURIComponent(req.get('x-filename') ?? 'file')),
+            originalName,
             contentType: sniffed,
             sizeBytes: stored.sizeBytes,
             sha256: stored.sha256,
@@ -124,10 +137,26 @@ export function fileRoutes(ctx: AppContext): Router {
 async function canReadFile(
   ctx: AppContext,
   userId: string,
-  f: { ownerUserId: string; organizationId: string | null },
+  f: { id: string; ownerUserId: string; organizationId: string | null },
 ): Promise<boolean> {
   if (f.ownerUserId === userId) return true;
-  return !!(f.organizationId && (await effectiveOrgAccess(ctx, userId, f.organizationId)));
+  if (!f.organizationId) return false;
+  const access = await effectiveOrgAccess(ctx, userId, f.organizationId);
+  if (!access) return false;
+  if (access.via === 'member') return true;
+  // Delegated agencies read only files the client already uses on its own campaigns.
+  const used = await ctx.db.campaign.findFirst({
+    where: {
+      organizationId: f.organizationId,
+      OR: [
+        { thumbnailFileId: f.id },
+        { coverFileId: f.id },
+        { assets: { some: { fileId: f.id } } },
+      ],
+    },
+    select: { id: true },
+  });
+  return !!used;
 }
 
 /** Shared by other modules (e.g. campaign assets) after their own access check. */

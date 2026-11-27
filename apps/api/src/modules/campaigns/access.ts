@@ -51,7 +51,13 @@ export async function loadCampaignForViewer(
     if (isCreatorMember) return view;
     if (userId && resolvable) {
       const invited = await ctx.db.campaignInvitation.findFirst({
-        where: { campaignId: campaign.id, creatorId: userId, type: 'ASSIGNED', status: 'PENDING' },
+        where: {
+          campaignId: campaign.id,
+          creatorId: userId,
+          type: 'ASSIGNED',
+          status: 'PENDING',
+          expiresAt: { gt: new Date() },
+        },
         select: { id: true },
       });
       if (invited) return view;

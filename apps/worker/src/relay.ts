@@ -36,7 +36,6 @@ export const HANDLED_TOPICS = [
  */
 export function redactToken(payload: Record<string, unknown>): Record<string, unknown> {
   if (!('token' in payload)) return payload;
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { token: _omit, ...rest } = payload;
   return { ...rest, tokenRedacted: true };
 }

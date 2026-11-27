@@ -124,6 +124,18 @@ export async function createInvitation(
   const token = newOpaqueToken();
   const inv = await ctx.db.$transaction(async (tx) => {
     let created: CampaignInvitationModel;
+    if (creatorId) {
+      await tx.campaignInvitation.updateMany({
+        where: {
+          campaignId,
+          creatorId,
+          type: 'ASSIGNED',
+          status: 'PENDING',
+          expiresAt: { lte: new Date(now) },
+        },
+        data: { status: 'EXPIRED' },
+      });
+    }
     try {
       created = await tx.campaignInvitation.create({
         data: {

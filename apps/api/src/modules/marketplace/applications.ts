@@ -58,7 +58,8 @@ export function applicationDto(a: ApplicationRow): ApplicationDto {
     creator: {
       id: a.creator.id,
       handle: a.creator.creatorProfile?.handle ?? null,
-      displayName: a.creator.creatorProfile?.displayName ?? a.creator.displayName,
+      displayName:
+        a.creator.creatorProfile?.displayName ?? a.creator.creatorProfile?.handle ?? 'Creator',
     },
     message: a.message,
     portfolioUrls: a.portfolioUrls,
