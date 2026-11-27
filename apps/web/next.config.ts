@@ -42,6 +42,7 @@ const config: NextConfig = {
       { source: '/reset-password', headers: noReferrer },
       { source: '/verify-email', headers: noReferrer },
       { source: '/invite/:token*', headers: noReferrer },
+      { source: '/campaign-invitations/:token*', headers: noReferrer },
     ];
   },
 };

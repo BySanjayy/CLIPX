@@ -53,6 +53,7 @@ export const CREATOR_NAV: NavItem[] = [
     phase: 2,
     group: 'Discover',
   },
+  { href: '/creator/applications', label: 'Applications', icon: FileText, phase: 2, group: 'Work' },
   { href: '/creator/submissions', label: 'Submissions', icon: Send, phase: 3, group: 'Work' },
   { href: '/creator/analytics', label: 'Analytics', icon: BarChart3, phase: 3, group: 'Work' },
   { href: '/creator/earnings', label: 'Earnings', icon: Receipt, phase: 3, group: 'Money' },
@@ -73,6 +74,7 @@ export const CREATOR_NAV: NavItem[] = [
     group: 'Account',
   },
   { href: '/creator/support', label: 'Support', icon: LifeBuoy, phase: 2, group: 'Account' },
+  { href: '/creator/profile', label: 'Profile', icon: Users, phase: 2, group: 'Account' },
   { href: '/creator/settings', label: 'Settings', icon: Settings, phase: 1, group: 'Account' },
 ];
 
