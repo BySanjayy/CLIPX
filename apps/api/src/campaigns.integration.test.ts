@@ -998,35 +998,39 @@ describe('lifecycle actions', () => {
 describe('rule versions (criterion 14)', () => {
   it('a member keeps the rule version they joined under after a later publish creates v2', async () => {
     const p = await published();
-    await activate(p.id);
     const v1 = (await h.db.campaign.findUniqueOrThrow({ where: { id: p.id } }))
       .activeRuleVersionId!;
     expect(v1).toBeTruthy();
-    // Join through the API on an instance with the simulated connection gate on (D-023).
+    // Joining needs ACTIVE, and no transition leads from ACTIVE back to a publishable state
+    // (STATE_MACHINES §1; the status trigger refuses the old reset), so the member who joined
+    // under v1 is inserted while the campaign is SCHEDULED.
     const email = 'rule-member@example.com';
     await h.registerVerifiedUser(email);
     const memberId = await h.userId(email);
-    await connect(h, memberId, 'YOUTUBE');
-    await h.setFlag('sandbox.platform_connections', true);
-    try {
-      const joiner = await loginOn(
-        appWith({ SANDBOX_PLATFORM_CONNECTIONS_ENABLED: 'true' }),
-        email,
-      );
-      const joined = await joiner.post(`${BASE}/${p.id}/join`, {});
-      expect(joined.status, JSON.stringify(joined.body)).toBe(201);
-      expect(joined.body.data.acceptedRuleVersionId).toBe(v1);
-    } finally {
-      await h.setFlag('sandbox.platform_connections', false);
-    }
-
-    // No API path leads from ACTIVE back to a publishable state, so the state is reset in
-    // PostgreSQL (as in the transition table test); version 2 is created by the API publish.
-    const reset = await h.db.campaign.update({
-      where: { id: p.id },
-      data: { status: 'FUNDING_REQUIRED', version: { increment: 1 } },
+    await h.db.campaignMember.create({
+      data: {
+        campaignId: p.id,
+        creatorId: memberId,
+        joinedVia: 'OPEN_JOIN',
+        acceptedRuleVersionId: v1,
+      },
     });
-    const again = await owner.post(`${BASE}/${p.id}/publish`, { expectedVersion: reset.version });
+
+    // C22 stand-in (an asset change after approval; uploads are off in this file), then the
+    // API re-approval and publish, which creates version 2.
+    const back = await h.db.campaign.update({
+      where: { id: p.id },
+      data: { status: 'PENDING_REVIEW', version: { increment: 1 } },
+    });
+    const reapproved = await reviewer.post(`${ADMIN}/${p.id}/approve`, {
+      expectedVersion: back.version,
+      reason: 'Still meets the campaign policy',
+    });
+    expect(reapproved.status, JSON.stringify(reapproved.body)).toBe(200);
+    expect(reapproved.body.data.status).toBe('APPROVED');
+    const again = await owner.post(`${BASE}/${p.id}/publish`, {
+      expectedVersion: reapproved.body.data.version,
+    });
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(again.body.data.activeRuleVersion.versionNumber).toBe(2);
 
@@ -1038,14 +1042,39 @@ describe('rule versions (criterion 14)', () => {
     expect(versions[0]!.id).toBe(v1);
     const row = await h.db.campaign.findUniqueOrThrow({ where: { id: p.id } });
     expect(row.activeRuleVersionId).toBe(versions[1]!.id);
+
+    // Join through the API on an instance with the simulated connection gate on (D-023): a
+    // creator joining now accepts the active version, v2.
+    await activate(p.id);
+    const joinerEmail = 'rule-joiner@example.com';
+    await h.registerVerifiedUser(joinerEmail);
+    const joinerId = await h.userId(joinerEmail);
+    await connect(h, joinerId, 'YOUTUBE');
+    await h.setFlag('sandbox.platform_connections', true);
+    try {
+      const joiner = await loginOn(
+        appWith({ SANDBOX_PLATFORM_CONNECTIONS_ENABLED: 'true' }),
+        joinerEmail,
+      );
+      const joined = await joiner.post(`${BASE}/${p.id}/join`, {});
+      expect(joined.status, JSON.stringify(joined.body)).toBe(201);
+      expect(joined.body.data.acceptedRuleVersionId).toBe(versions[1]!.id);
+    } finally {
+      await h.setFlag('sandbox.platform_connections', false);
+    }
+
     const m = await h.db.campaignMember.findUniqueOrThrow({
       where: { campaignId_creatorId: { campaignId: p.id, creatorId: memberId } },
     });
     expect(m.acceptedRuleVersionId).toBe(v1);
     const creators = await owner.get(`${BASE}/${p.id}/creators`).expect(200);
-    expect(creators.body.data).toEqual([
-      expect.objectContaining({ creatorId: memberId, acceptedRuleVersionNumber: 1 }),
-    ]);
+    expect(creators.body.data).toHaveLength(2);
+    expect(creators.body.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ creatorId: memberId, acceptedRuleVersionNumber: 1 }),
+        expect.objectContaining({ creatorId: joinerId, acceptedRuleVersionNumber: 2 }),
+      ]),
+    );
     const rules = await owner.get(`${BASE}/${p.id}/rules`).expect(200);
     expect(rules.body.data.versionNumber).toBe(2);
   });
@@ -1213,30 +1242,75 @@ describe('transition table (acceptance criterion 10)', () => {
     { path: 'reinstate', from: ['SUSPENDED'], to: 'PAUSED' },
   ];
 
-  let campaignId: string;
+  let templateId: string;
+  let copies = 0;
   beforeAll(async () => {
-    campaignId = (await published()).id;
+    templateId = (await published()).id;
   });
 
-  async function setState(status: CampaignStatus, startsAt: Date | null) {
-    const c = await h.db.campaign.update({
-      where: { id: campaignId },
+  /**
+   * A copy of the complete, funded, published template campaign, created directly in `status`
+   * (the status trigger refuses resetting one row through arbitrary states), with its own
+   * frozen rule version 1 and simulated funding record, as the template has.
+   */
+  async function inState(status: CampaignStatus, startsAt: Date | null) {
+    const t = await h.db.campaign.findUniqueOrThrow({
+      where: { id: templateId },
+      omit: { id: true, slug: true, activeRuleVersionId: true, createdAt: true, updatedAt: true },
+      include: {
+        platforms: { select: { platform: true } },
+        requirements: { omit: { campaignId: true, updatedAt: true } },
+        activeRuleVersion: true,
+        sandboxFunding: true,
+      },
+    });
+    const { platforms, requirements, activeRuleVersion, sandboxFunding, rewardRules, ...fields } =
+      t;
+    const c = await h.db.campaign.create({
       data: {
+        ...fields,
+        rewardRules: rewardRules as object,
+        slug: `transition-table-${++copies}`,
         status,
         startsAt,
         statusBeforeSuspension: status === 'SUSPENDED' ? 'PAUSED' : null,
-        version: { increment: 1 },
+        version: 1,
+        platforms: { create: platforms },
+        ...(requirements ? { requirements: { create: requirements } } : {}),
       },
     });
-    return c.version;
+    const rv = activeRuleVersion!;
+    const v1 = await h.db.campaignRuleVersion.create({
+      data: {
+        campaignId: c.id,
+        versionNumber: 1,
+        rewardModel: rv.rewardModel,
+        contentType: rv.contentType,
+        visibility: rv.visibility,
+        snapshot: rv.snapshot as object,
+        createdById: rv.createdById,
+      },
+    });
+    await h.db.campaign.update({ where: { id: c.id }, data: { activeRuleVersionId: v1.id } });
+    const [funding] = sandboxFunding;
+    await h.db.sandboxFundingRecord.create({
+      data: {
+        campaignId: c.id,
+        simulatedRewardBudgetMinor: funding!.simulatedRewardBudgetMinor,
+        appEnv: funding!.appEnv,
+        createdById: funding!.createdById,
+      },
+    });
+    return { id: c.id, version: c.version };
   }
 
   it('allows exactly the listed brand transitions; everything else is 409', async () => {
+    const froze: string[] = [];
     for (const t of BRAND) {
       for (const s of ALL) {
         const startsAt = t.path === 'schedule' ? new Date(Date.now() + 86_400_000) : null;
-        const v = await setState(s, startsAt);
-        const res = await owner.post(`${BASE}/${campaignId}/${t.path}`, {
+        const { id, version: v } = await inState(s, startsAt);
+        const res = await owner.post(`${BASE}/${id}/${t.path}`, {
           expectedVersion: v,
           ...(t.path === 'submit-for-review' ? acceptances : {}),
         });
@@ -1244,27 +1318,31 @@ describe('transition table (acceptance criterion 10)', () => {
           expect(res.status, `${t.path} from ${s}: ${JSON.stringify(res.body)}`).toBe(200);
           expect(res.body.data.status).toBe(t.to);
           expect(res.body.data.version).toBe(v + 1);
+          if (t.path === 'publish' || t.path === 'schedule') froze.push(id);
         } else {
           expect(res.status, `${t.path} from ${s}`).toBe(409);
           expect(res.body.error.code).toBe('INVALID_CAMPAIGN_TRANSITION');
         }
       }
     }
-    // Every successful publish/schedule froze a new rule version n+1.
-    const versions = await h.db.campaignRuleVersion.findMany({
-      where: { campaignId },
-      orderBy: { versionNumber: 'asc' },
-    });
-    expect(versions.map((x) => x.versionNumber)).toEqual([1, 2, 3, 4, 5]);
-    const row = await h.db.campaign.findUniqueOrThrow({ where: { id: campaignId } });
-    expect(row.activeRuleVersionId).toBe(versions[4]!.id);
+    // Every successful publish/schedule froze a new rule version n+1 (each copy has v1).
+    expect(froze).toHaveLength(4);
+    for (const id of froze) {
+      const versions = await h.db.campaignRuleVersion.findMany({
+        where: { campaignId: id },
+        orderBy: { versionNumber: 'asc' },
+      });
+      expect(versions.map((x) => x.versionNumber)).toEqual([1, 2]);
+      const row = await h.db.campaign.findUniqueOrThrow({ where: { id } });
+      expect(row.activeRuleVersionId).toBe(versions[1]!.id);
+    }
   });
 
   it('allows exactly the listed admin transitions (drafts are invisible: 404)', async () => {
     for (const t of ADMIN_ACTIONS) {
       for (const s of ALL) {
-        const v = await setState(s, null);
-        const res = await reviewer.post(`${ADMIN}/${campaignId}/${t.path}`, {
+        const { id, version: v } = await inState(s, null);
+        const res = await reviewer.post(`${ADMIN}/${id}/${t.path}`, {
           expectedVersion: v,
           reason: 'Transition table test',
         });

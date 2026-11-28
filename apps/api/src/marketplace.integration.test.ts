@@ -95,11 +95,11 @@ describe('discovery visibility (MS §16, §17, D-031)', () => {
     const c = await makeCampaign(h, owner);
     const stranger = await creator(h);
     const rival = await brand(h, 'Rival Brand');
-    const urls = [
-      `/api/v1/campaigns/${c.id}`,
-      `/api/v1/campaigns/by-slug/${c.slug}`,
-      `/api/v1/campaigns/${c.id}/rules`,
-      `/api/v1/campaigns/${c.id}/assets`,
+    const urlsOf = (x: { id: string; slug: string }) => [
+      `/api/v1/campaigns/${x.id}`,
+      `/api/v1/campaigns/by-slug/${x.slug}`,
+      `/api/v1/campaigns/${x.id}/rules`,
+      `/api/v1/campaigns/${x.id}/assets`,
     ];
     const viewers: [string, TestClient][] = [
       ['anonymous', anon],
@@ -108,19 +108,23 @@ describe('discovery visibility (MS §16, §17, D-031)', () => {
     ];
     // Control: while ACTIVE and PUBLIC, every viewer resolves every URL.
     for (const [who, v] of viewers) {
-      for (const url of urls) expect((await v.get(url)).status, `${who} ACTIVE ${url}`).toBe(200);
+      for (const url of urlsOf(c)) {
+        expect((await v.get(url)).status, `${who} ACTIVE ${url}`).toBe(200);
+      }
     }
+    // An ACTIVE campaign cannot move back to these states (STATE_MACHINES §1, enforced by the
+    // status trigger), so each is an otherwise identical campaign created in that state.
     for (const status of ['PENDING_REVIEW', 'APPROVED', 'FUNDING_REQUIRED', 'REJECTED'] as const) {
-      await h.db.campaign.update({ where: { id: c.id }, data: { status } });
+      const s = await makeCampaign(h, owner, { status });
       for (const [who, v] of viewers) {
-        for (const url of urls) {
+        for (const url of urlsOf(s)) {
           const res = await v.get(url);
           expect(res.status, `${who} ${status} ${url}`).toBe(404);
           expect(res.body.error.code).toBe('NOT_FOUND');
         }
       }
       // The owning organization still sees it (any state).
-      await owner.client.get(`/api/v1/campaigns/${c.id}`).expect(200);
+      await owner.client.get(`/api/v1/campaigns/${s.id}`).expect(200);
     }
   });
 

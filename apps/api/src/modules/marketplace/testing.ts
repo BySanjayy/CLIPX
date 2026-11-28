@@ -4,13 +4,15 @@
  * campaign builder endpoints; a published campaign gets a frozen rule version, as
  * publishing would create one (BR-208).
  */
-import type {
-  CampaignStatus,
-  CampaignVisibility,
-  ContentType,
-  Platform,
-  RewardModel,
+import {
+  CAMPAIGN_TRANSITIONS,
+  type CampaignStatus,
+  type CampaignVisibility,
+  type ContentType,
+  type Platform,
+  type RewardModel,
 } from '@clipx/contracts';
+import type { Prisma } from '@clipx/database';
 import type { ApiHarness, TestClient } from '../../test-helpers';
 
 let seq = 0;
@@ -169,6 +171,66 @@ export async function makeCampaign(
     },
   });
   return h.db.campaign.update({ where: { id: c.id }, data: { activeRuleVersionId: v.id } });
+}
+
+/** Shortest path of valid transitions (CAMPAIGN_TRANSITIONS) from `from` to `to`, excluding `from`. */
+function transitionPath(from: CampaignStatus, to: CampaignStatus): CampaignStatus[] {
+  if (from === to) return [];
+  const prev = new Map<CampaignStatus, CampaignStatus>();
+  const queue: CampaignStatus[] = [from];
+  while (queue.length > 0) {
+    const s = queue.shift()!;
+    for (const next of CAMPAIGN_TRANSITIONS[s]) {
+      if (next === from || prev.has(next)) continue;
+      prev.set(next, s);
+      if (next === to) {
+        const path: CampaignStatus[] = [to];
+        for (let p = s; p !== from; p = prev.get(p)!) path.unshift(p);
+        return path;
+      }
+      queue.push(next);
+    }
+  }
+  throw new Error(`No valid path from ${from} to ${to} (STATE_MACHINES §1).`);
+}
+
+/**
+ * Moves an existing campaign to `to` through valid transitions only, one UPDATE per step (the
+ * campaigns_status_transition trigger refuses any jump), for lifecycle steps a test does not
+ * exercise. `data` is written with the last step; entering SUSPENDED records the prior state as
+ * the suspend action does. A state with no path from the current one (e.g. back to DRAFT from a
+ * live state) throws: create the row in that state instead (makeCampaign).
+ */
+export async function walkCampaignTo(
+  h: ApiHarness,
+  id: string,
+  to: CampaignStatus,
+  data: Prisma.CampaignUncheckedUpdateInput = {},
+) {
+  const { status } = await h.db.campaign.findUniqueOrThrow({
+    where: { id },
+    select: { status: true },
+  });
+  const path = transitionPath(status, to);
+  return h.db.$transaction(async (tx) => {
+    let prev: CampaignStatus = status;
+    let row = await tx.campaign.findUniqueOrThrow({ where: { id } });
+    if (path.length === 0 && Object.keys(data).length > 0) {
+      row = await tx.campaign.update({ where: { id }, data });
+    }
+    for (const [i, step] of path.entries()) {
+      row = await tx.campaign.update({
+        where: { id },
+        data: {
+          ...(i === path.length - 1 ? data : {}),
+          status: step,
+          ...(step === 'SUSPENDED' ? { statusBeforeSuspension: prev } : {}),
+        },
+      });
+      prev = step;
+    }
+    return row;
+  });
 }
 
 export async function category(h: ApiHarness, slug: string, isActive = true) {

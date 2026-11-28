@@ -254,12 +254,14 @@ test.describe.serial('Phase 2 review fixes (D-036)', () => {
     expect(draft.status(), await draft.text()).toBe(201);
     const id = (await draft.json()).data.id as string;
     const note = 'Describe which clips you want and how long they should be.';
-    await sql((c) =>
-      c.query(`UPDATE campaigns SET status = 'REJECTED', review_note = $2 WHERE id = $1`, [
+    // DRAFT -> PENDING_REVIEW -> REJECTED: the status trigger refuses a direct jump.
+    await sql(async (c) => {
+      await c.query(`UPDATE campaigns SET status = 'PENDING_REVIEW' WHERE id = $1`, [id]);
+      await c.query(`UPDATE campaigns SET status = 'REJECTED', review_note = $2 WHERE id = $1`, [
         id,
         note,
-      ]),
-    );
+      ]);
+    });
 
     // The API refuses submit-for-review while the campaign is REJECTED.
     const version = (await json(await owner.c.get(`/campaigns/${id}`))).data.version as number;

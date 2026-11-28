@@ -37,11 +37,14 @@ export async function brandOwner(name = 'E2E Journey Co') {
 /**
  * ACTIVE campaign with a YouTube platform and a published rule version, inserted directly
  * (the builder and approval flow are covered by campaign-builder.spec.ts). Not a real offer.
+ * `status` inserts the same row in another state: a live campaign cannot be moved back
+ * (STATE_MACHINES §1; the database's status trigger refuses the jump).
  */
 export async function seedActiveCampaign(
   owner: { orgId: string; userId: string },
   title: string,
   visibility: 'PUBLIC' | 'APPLICATION_ONLY' = 'PUBLIC',
+  status: 'ACTIVE' | 'PENDING_REVIEW' = 'ACTIVE',
 ) {
   const slug = `e2e-${tag()}`;
   const rules = { ratePerThousandViewsMinor: '10000', minimumEligibleViews: 1000 };
@@ -51,10 +54,12 @@ export async function seedActiveCampaign(
       const { rows } = await client.query<{ id: string }>(
         `INSERT INTO campaigns (id, organization_id, title, slug, short_description, description,
            content_type, reward_model, reward_rules, requested_reward_budget_minor, visibility,
-           status, starts_at, ends_at, application_questions, created_by_id, updated_at)
+           status, starts_at, ends_at, application_questions, created_by_id, updated_at,
+           submitted_for_review_at)
          VALUES (gen_random_uuid(), $1, $2, $3, 'E2E journey campaign.', 'Seeded by e2e. Not a real offer.',
-           'CLIPPING', 'CPM', $4::jsonb, 5000000, $5, 'ACTIVE', now() - interval '1 day',
-           now() + interval '30 days', $6, $7, now())
+           'CLIPPING', 'CPM', $4::jsonb, 5000000, $5, $8::campaign_status, now() - interval '1 day',
+           now() + interval '30 days', $6, $7, now(),
+           CASE WHEN $8::campaign_status = 'PENDING_REVIEW' THEN now() END)
          RETURNING id`,
         [
           owner.orgId,
@@ -64,6 +69,7 @@ export async function seedActiveCampaign(
           visibility,
           visibility === 'APPLICATION_ONLY' ? ['Which channel will you post on?'] : [],
           owner.userId,
+          status,
         ],
       );
       const id = rows[0]!.id;

@@ -248,10 +248,12 @@ test('approving with an empty reason shows the reason error, and the API refuses
 }) => {
   test.setTimeout(120_000);
   const owner = await sharedOwner();
-  const campaign = await seedActiveCampaign(owner, `E2E Approve Reason ${tag()}`);
-  await sql(
-    `UPDATE campaigns SET status = 'PENDING_REVIEW', submitted_for_review_at = now() WHERE id = $1`,
-    [campaign.id],
+  // Inserted in review: an ACTIVE campaign cannot move back to PENDING_REVIEW (status trigger).
+  const campaign = await seedActiveCampaign(
+    owner,
+    `E2E Approve Reason ${tag()}`,
+    'PUBLIC',
+    'PENDING_REVIEW',
   );
   const adminEmail = uniqueEmail('perm-admin');
   const admin = await verifiedUser(adminEmail);

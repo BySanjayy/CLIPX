@@ -1,13 +1,16 @@
 /**
  * Campaign assets, budget/pricing reads, gated money endpoints, creators, activity and
  * export (MS §35; D-022, D-025, D-028; BR-218). Real PostgreSQL via the shared harness.
- * Campaign states here are set directly in the database: lifecycle paths are covered in
+ * Campaign states here are moved directly in the database, along valid transitions only
+ * (walkCampaignTo; the status trigger refuses jumps): lifecycle paths are covered in
  * campaigns.integration.test.ts.
  */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CampaignStatus } from '@clipx/contracts';
+import { walkCampaignTo } from './modules/marketplace/testing';
 import { setupApi, type ApiHarness, type TestClient } from './test-helpers';
 
 const BASE = '/api/v1/campaigns';
@@ -37,7 +40,11 @@ async function upload(c: TestClient, organizationId?: string) {
   return res.body.data.id as string;
 }
 
-async function campaign(title: string, visibility: 'PUBLIC' | 'PRIVATE', status = 'ACTIVE') {
+async function campaign(
+  title: string,
+  visibility: 'PUBLIC' | 'PRIVATE',
+  status: CampaignStatus = 'ACTIVE',
+) {
   const res = await owner.post(BASE, { organizationId: orgA, title }, { 'Idempotency-Key': key() });
   expect(res.status).toBe(201);
   const id = res.body.data.id as string;
@@ -53,7 +60,7 @@ async function campaign(title: string, visibility: 'PUBLIC' | 'PRIVATE', status 
       { 'If-Match': '1' },
     )
     .expect(200);
-  await h.db.campaign.update({ where: { id }, data: { status: status as 'ACTIVE' } });
+  await walkCampaignTo(h, id, status);
   return id;
 }
 
@@ -153,10 +160,7 @@ describe('campaign assets (D-025, BR-218)', () => {
     expect(
       await h.db.auditLog.count({ where: { entityId: publicId, action: 'campaign.asset_added' } }),
     ).toBe(2);
-    await h.db.campaign.updateMany({
-      where: { id: { in: [publicId, privateId] } },
-      data: { status: 'ACTIVE' },
-    });
+    for (const id of [publicId, privateId]) await walkCampaignTo(h, id, 'ACTIVE');
   });
 
   it('shows PUBLIC assets to everyone and MEMBERS_ONLY to the org and active members', async () => {
@@ -203,13 +207,26 @@ describe('campaign assets (D-025, BR-218)', () => {
     // Live campaigns keep their files (F5); editors remove them before approval.
     const locked = await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(409);
     expect(locked.body.error.code).toBe('ASSETS_LOCKED');
-    await h.db.campaign.update({ where: { id: publicId }, data: { status: 'DRAFT' } });
-    await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(204);
-    await owner.del(`${BASE}/${publicId}/assets/${membersAsset}`).expect(404);
-    const list = await owner.get(`${BASE}/${publicId}/assets`).expect(200);
-    expect(list.body.data.map((a: { id: string }) => a.id)).toEqual([publicAsset]);
-    const row = await h.db.campaignAsset.findUniqueOrThrow({ where: { id: membersAsset } });
+    // A live campaign never returns to DRAFT (STATE_MACHINES §1, enforced by the status trigger),
+    // so removal is shown on a draft carrying the same two kinds of file.
+    const draftId = await campaign('Draft Asset Campaign', 'PUBLIC', 'DRAFT');
+    const kept = (await addAsset(draftId, await upload(owner, orgA), 'PUBLIC').expect(201)).body
+      .data.id as string;
+    const removed = (await addAsset(draftId, await upload(owner), 'MEMBERS_ONLY').expect(201)).body
+      .data.id as string;
+    await analyst.del(`${BASE}/${draftId}/assets/${removed}`).expect(403);
+    await ownerB.del(`${BASE}/${draftId}/assets/${removed}`).expect(404);
+    await owner.del(`${BASE}/${draftId}/assets/${removed}`).expect(204);
+    await owner.del(`${BASE}/${draftId}/assets/${removed}`).expect(404);
+    const list = await owner.get(`${BASE}/${draftId}/assets`).expect(200);
+    expect(list.body.data.map((a: { id: string }) => a.id)).toEqual([kept]);
+    const row = await h.db.campaignAsset.findUniqueOrThrow({ where: { id: removed } });
     expect(row.deletedAt).not.toBeNull();
+    // The live campaign's files are untouched.
+    const live = await owner.get(`${BASE}/${publicId}/assets`).expect(200);
+    expect(live.body.data.map((a: { id: string }) => a.id).sort()).toEqual(
+      [publicAsset, membersAsset].sort(),
+    );
   });
 });
 

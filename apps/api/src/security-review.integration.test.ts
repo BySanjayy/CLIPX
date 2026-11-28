@@ -15,6 +15,7 @@ import {
   creator,
   makeCampaign,
   orgMember,
+  walkCampaignTo,
   type BrandActor,
 } from './modules/marketplace/testing';
 
@@ -253,7 +254,7 @@ describe('F5: approved campaign files never change silently', () => {
     }
     const live = await makeCampaign(h, owner, { status: 'DRAFT' });
     const liveAsset = await add(live.id, await fileId());
-    await h.db.campaign.update({ where: { id: live.id }, data: { status: 'ACTIVE' } });
+    await walkCampaignTo(h, live.id, 'ACTIVE');
     const del = await owner.client.del(
       `/api/v1/campaigns/${live.id}/assets/${liveAsset.body.data.id}`,
     );
@@ -264,10 +265,7 @@ describe('F5: approved campaign files never change silently', () => {
     for (const st of ['APPROVED', 'FUNDING_REQUIRED', 'SCHEDULED'] as const) {
       const c = await makeCampaign(h, owner, { status: 'DRAFT' });
       const kept = await add(c.id, await fileId());
-      await h.db.campaign.update({
-        where: { id: c.id },
-        data: { status: st, reviewedAt: new Date(), reviewNote: 'Looks good' },
-      });
+      await walkCampaignTo(h, c.id, st, { reviewedAt: new Date(), reviewNote: 'Looks good' });
       const v0 = (await status(c.id)).version;
       const change =
         st === 'SCHEDULED'
