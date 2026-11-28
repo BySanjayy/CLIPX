@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-28 (Session 8, Phase 2 corrective batch D-037) |
+| Last updated | 2026-11-28 (Session 9, post-backup audit D-038) |
 | Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
-| Current phase | **Phase 2 corrective batch done (D-037); ready for a separate merge review** on `feat/clipx-marketplace` (P-7 and the listed choices await the user) |
-| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-6 resolved, P-7 open (D-037). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). |
+| Current phase | **Phase 2 post-backup audit done (D-038): P-7 resolved; ready for a separate merge review with documented gaps** on `feat/clipx-marketplace`; local commits not pushed |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-7 resolved (D-037, D-038). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). GitHub CI has not passed yet (setup failures fixed locally, unverified until pushed). |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (53 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
-| Uncommitted changes | None after the D-037 docs commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (56 commits after `phase-1`, not merged, not tagged). Remote `origin` = private https://github.com/BySanjayy/CLIPX (backup pushed at `339a863`; the three D-038 commits are local only). |
+| Uncommitted changes | None after the D-038 docs commit |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -24,7 +24,21 @@
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-28, Session 8 after D-037, recorded from actual runs)
+## Latest test results (2026-11-28, Session 9 after D-038, recorded from actual runs)
+
+| Suite | Command | Result |
+|---|---|---|
+| Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** (9 m 20 s), exit 0 |
+| Unit + integration | per package via turbo | **576 passed, 0 failed, 0 skipped** (api 378, worker 39, web 36, database 31, contracts 30, utilities 22, config 16, auth 10, integrations 9, ui 5) |
+| E2E, one invocation (to prove the cause) | `playwright test` on a throwaway UTF-8 cluster | 69 passed, **1 failed: `login failed: 429`** (per-IP login limit, D-019), exit 1 |
+| E2E, two shards (the new `pnpm test:e2e`), fresh throwaway UTF-8 cluster | `playwright test --shard=1/2 && playwright test --shard=2/2` | **70 passed, 0 failed, 0 skipped** (shard 1: 36 in 3.1 min; shard 2: 34 in 7.2 min), exit 0 |
+| OpenAPI | parse + $ref check; drift test (in the api suite) | 270 operations, 1,801 $refs resolve; drift 4/4 |
+| Formatting | `pnpm format:check` | pass |
+| GitHub Actions (first runs, on the backup push) | `ci` on `main`, `feat/clipx-foundation`, `feat/clipx-marketplace` | **all 3 failed in setup** (D-038); fixes are local and unverified on GitHub until pushed |
+| Local dev database | `.local/pg` file times; not started | unchanged since 06:17; never opened by this session |
+| Not run | docker-compose, Redis, S3, real email, load tests, external integrations, `pnpm audit`, Storybook build, any screen reader | — |
+
+### Earlier results (2026-11-28, Session 8 after D-037)
 
 | Suite | Command | Result |
 |---|---|---|
@@ -162,7 +176,7 @@ Confirmed = re-read in the code by the implementer; reported = reviewer finding 
 | P-4 | Resolved (D-032) | review-fixes-a 'former platform staff stay "Platform team" on their admin rows (role revoked, or now a member)' |
 | P-5 | Resolved (§4.1) | contracts and auth tests (role sets); no endpoint uses submission:read |
 | P-6 | Resolved | review-fixes-b 'P-6/C22: approval invalidated by an asset change is a system row naming its initiator'; audit-transitions C4 assertion |
-| P-7 | **Open (decision)** | no trigger added (MS does not require one); unused PENDING_REVIEW → FUNDING_REQUIRED edge removed (contracts transition-table test) |
+| P-7 | Resolved (MS §29, D-038) | migration 20261128104940_state_transition_triggers; database state-transitions.integration.test.ts (11: exhaustive pairs for campaigns, applications, invitations; C18; four lock races) and api state-transitions.integration.test.ts (4: lifecycle through the API, 409 mapping). Limits: `status_before_suspension` trusted; other machines application-enforced |
 
 ## Session log
 
@@ -247,20 +261,27 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 4. OpenAPI updated (270 operations); STATE_MACHINES (§0 trigger status, C4, C10, C20, new §7a campaign invitations), PERMISSIONS_MATRIX §8, DEPLOYMENT, BACKGROUND_JOBS, `.env.example`.
 5. Results above; local dev database untouched; browser tests only on a throwaway UTF-8 cluster.
 
+### Session 9 — 2026-11-28 (post-backup audit; no merge, no push, no Phase 3)
+1. Verified local and remote refs equal (4 branches, 2 tags, tag objects unchanged); no force-push or history rewrite (reflog linear).
+2. GitHub Actions: three first runs failed in setup; causes found from the logs and fixed locally (turbo `^generate`; Linux embedded-postgres install allowed). Not re-verified on GitHub (push needs approval).
+3. P-7 resolved from MS §29, DATABASE_SCHEMA and STATE_MACHINES §0: transition triggers for the three Phase 2 machines, with exhaustive and concurrency tests (D-038).
+4. Browser failure reassessed: HTTP 429 from the per-IP login limit, reproduced; `pnpm test:e2e` now runs two shards with fresh servers; limits unchanged.
+5. Corrective batch re-verified item by item against code and the tests executed in this session's pipeline.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | P-7 decision (DB trigger or application-level enforcement); design sign-off for the D-037 colour values; review of the D-035/D-037 implementer choices; e2e run budget (split or per-test IPs); then the separate merge review and `phase-2` tag | User |
+| B-7 | Approval to push the three D-038 commits (then confirm CI on GitHub); design sign-off for the D-037 colour values; review of the D-035/D-037 implementer choices; whether to apply the trigger migration to the local dev database; then the separate merge review and `phase-2` tag | User |
 | B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
 | B-10 | Local dev database `.local/pg` is WIN1252 and preserved (D-035); a UTF-8 conversion is a separate task with a backup and approval plan | User (only if wanted) |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
-| B-9 | No git remote, so CI never ran | User (create remote when ready) |
+| B-9 | CI has run on GitHub but has not passed: setup failures fixed locally (D-038), build and e2e steps never reached | User (approve push), then re-check |
 
 ## Known defects / limitations
-Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; one full e2e run now uses 59 of the 60 email verifications and about the whole per-IP login budget (D-019), so the run needs splitting before more sign-ups are added; e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
+Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite runs as two shards because one process reaches the per-IP login limit (D-038); each shard must stay under 100 logins per 15 minutes and 60 verifications per hour; e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
 
 ## Exact next action
-**Stop.** The D-037 corrective-batch report has been delivered; wait for the user's decisions (P-7, colours, choices) and a separate merge review. Do not merge, tag, push, seed the database or start Phase 3.
+**Stop.** The D-038 post-backup audit report has been delivered; wait for the user's approval to push, then the separate merge review. Do not merge, tag, push, migrate or seed the local database, or start Phase 3.
