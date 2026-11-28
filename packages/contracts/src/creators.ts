@@ -112,7 +112,7 @@ export const creatorPreferenceFieldsSchema = z.strictObject({
     .array(z.enum(ENABLED_PLATFORMS))
     .max(ENABLED_PLATFORMS.length)
     .transform((l) => [...new Set(l)]),
-  /** Campaign category slugs (must exist and be active). */
+  /** Campaign category slugs: new ones must exist and be active; already stored ones stay valid if a category is later deactivated (R-5). */
   categories: z
     .array(z.string().trim().min(1).max(60))
     .max(20)

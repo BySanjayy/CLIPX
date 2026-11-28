@@ -318,6 +318,21 @@ export interface CampaignInvitationDto {
   token?: string;
 }
 
+/**
+ * GET /creators/me/invitations item (R-1): one of the caller's own ASSIGNED invitations that is
+ * still PENDING and unexpired, with the discovery card of its (private, joinable) campaign. The
+ * creator accepts by joining (POST /campaigns/:id/join) or declines with
+ * POST /campaign-invitations/:id/decline.
+ */
+export interface CreatorInvitationDto {
+  id: string;
+  type: 'ASSIGNED';
+  status: 'PENDING';
+  expiresAt: string;
+  createdAt: string;
+  campaign: CampaignCardDto;
+}
+
 export interface CategoryDto {
   id: string;
   slug: string;

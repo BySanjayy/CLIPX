@@ -518,6 +518,8 @@ describe('D-035 decision 3: every admin action requires a reason', () => {
   });
 
   it('support tickets: staff status changes and assignment need a reason', async () => {
+    // P-1 (D-037): ticket changes belong to support agents, not platform admins.
+    const agent = await staff('support_agent');
     const fan = await creator(h);
     const t = await fan.client
       .post(
@@ -529,20 +531,20 @@ describe('D-035 decision 3: every admin action requires a reason', () => {
     const id = t.body.data.id as string;
     const status = `${API}/admin/support/tickets/${id}/status`;
     const assign = `${API}/admin/support/tickets/${id}/assign`;
-    await reviewer.client.post(status, { status: 'PENDING_USER', expectedVersion: 1 }).expect(400);
-    await reviewer.client
+    await agent.client.post(status, { status: 'PENDING_USER', expectedVersion: 1 }).expect(400);
+    await agent.client
       .post(status, { status: 'PENDING_USER', expectedVersion: 1, reason: '  ' })
       .expect(400);
-    await reviewer.client.post(assign, { assigneeUserId: reviewer.userId }).expect(400);
+    await agent.client.post(assign, { assigneeUserId: agent.userId }).expect(400);
     const row = await h.db.supportTicket.findUniqueOrThrow({ where: { id } });
     expect(row).toMatchObject({ status: 'OPEN', version: 1, assigneeId: null });
     expect(await auditCount(id, 'support_ticket.status_changed')).toBe(0);
     expect(await auditCount(id, 'support_ticket.assigned')).toBe(0);
-    await reviewer.client
+    await agent.client
       .post(status, { status: 'PENDING_USER', expectedVersion: 1, reason: 'Asked for proof' })
       .expect(200);
-    await reviewer.client
-      .post(assign, { assigneeUserId: reviewer.userId, reason: 'Taking this one' })
+    await agent.client
+      .post(assign, { assigneeUserId: agent.userId, reason: 'Taking this one' })
       .expect(200);
     const logs = await h.db.auditLog.findMany({
       where: {

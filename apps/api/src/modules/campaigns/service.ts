@@ -20,10 +20,15 @@ import type {
 import { isFlagEnabled } from '@clipx/database';
 import { fundingGateFor, type FundingGate } from '@clipx/integrations';
 import type { AppContext } from '../../context';
-import { audit, outbox } from '../../lib/audit';
+import { audit, outbox, type AuditInput } from '../../lib/audit';
 import { AppError } from '../../lib/http';
 import { recordAcceptances } from '../../lib/legal';
-import { notify, type NotificationType } from '../../lib/notify';
+import {
+  notify,
+  notifyCampaignMembers,
+  submissionsClosedNotice,
+  type NotificationType,
+} from '../../lib/notify';
 import { effectiveOrgAccess, hasOrgAffiliation, type OrgAccess } from '../../lib/org-access';
 import {
   builderStatus,
@@ -121,6 +126,43 @@ function versionErr(current: number) {
 /** Lowercase outbox topic for a status (`campaign.<status>`, STATE_MACHINES §0). */
 export const statusTopic = (s: CampaignStatus) => `campaign.${s.toLowerCase()}`;
 
+/**
+ * P-6: an automatic consequence of a human action (C4 after approval, C22 after an asset change,
+ * invitations revoked when a campaign leaves PRIVATE) is the system's transition. It is audited
+ * with actorType 'system' and no actor user; the user and the action that caused it go into
+ * metadata.
+ */
+export interface CausedBy {
+  initiatedByUserId: string;
+  causedByAction: string;
+}
+
+/**
+ * Audit row for a system action (STATE_MACHINES §0): actorType 'system', actorUserId null.
+ * Written directly because lib/audit falls back to the signed-in user when no actor is given.
+ * The request id is kept so the row traces back to the request that caused it.
+ */
+export async function systemAudit(
+  tx: Tx,
+  req: Request | null,
+  input: Omit<AuditInput, 'actorUserId' | 'actorType'>,
+): Promise<void> {
+  await tx.auditLog.create({
+    data: {
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId ?? null,
+      organizationId: input.organizationId ?? null,
+      actorUserId: null,
+      actorType: 'system',
+      requestId: req?.requestId ?? null,
+      ...(input.before !== undefined ? { before: input.before } : {}),
+      ...(input.after !== undefined ? { after: input.after } : {}),
+      ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+    },
+  });
+}
+
 export interface TransitionInput {
   to: CampaignStatus;
   /** Source states this action accepts (a subset of the transition table). */
@@ -129,7 +171,9 @@ export interface TransitionInput {
   reason?: string | null;
   action: string;
   data?: CampaignUncheckedUpdateManyInput;
-  actorType?: 'user' | 'admin' | 'system';
+  actorType?: 'user' | 'admin';
+  /** Set for an automatic consequence of a human action: recorded as a system transition. */
+  causedBy?: CausedBy;
   /** Runs after the guarded UPDATE succeeded (row is locked); returns extra audit metadata. */
   after?: (newVersion: number) => Promise<Record<string, Prisma.InputJsonValue>>;
 }
@@ -159,26 +203,70 @@ export async function applyTransition(
   }
   const version = t.expectedVersion + 1;
   const extra = t.after ? await t.after(version) : {};
-  await audit(tx, actor.req, {
+  const sys = t.causedBy;
+  const entry = {
     action: t.action,
     entityType: 'campaign',
     entityId: c.id,
     organizationId: c.organizationId,
-    actorUserId: actor.userId,
-    actorType: t.actorType ?? 'user',
     before: { status: from, version: t.expectedVersion },
     after: { status: t.to, version },
-    metadata: { from, to: t.to, reason: t.reason ?? null, ...extra },
-  });
+    metadata: {
+      from,
+      to: t.to,
+      reason: t.reason ?? null,
+      ...extra,
+      ...(sys
+        ? { initiatedByUserId: sys.initiatedByUserId, causedByAction: sys.causedByAction }
+        : {}),
+    },
+  };
+  if (sys) {
+    await systemAudit(tx, actor.req, entry);
+  } else {
+    await audit(tx, actor.req, {
+      ...entry,
+      actorUserId: actor.userId,
+      actorType: t.actorType ?? 'user',
+    });
+  }
   await outbox(tx, statusTopic(t.to), 'campaign', c.id, {
     campaignId: c.id,
     organizationId: c.organizationId,
     from,
     to: t.to,
     version,
-    actorUserId: actor.userId,
+    actorUserId: sys ? null : actor.userId,
+    ...(sys ? { initiatedByUserId: sys.initiatedByUserId } : {}),
   });
   return { from, to: t.to, version };
+}
+
+// ───────────── campaign invitation events (R-7, STATE_MACHINES §0) ─────────────
+
+/** Outbox topic per invitation transition: `campaign_invitation.<to_state>`, LINK use `.used`. */
+export const invitationTopic = (
+  to: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REVOKED' | 'EXPIRED' | 'USED',
+) => `campaign_invitation.${to.toLowerCase()}`;
+
+/** Outbox row for one campaign invitation transition (never the token or its hash). */
+export async function invitationOutbox(
+  tx: Tx,
+  inv: { id: string; campaignId: string; type: string; creatorId: string | null },
+  from: string | null,
+  to: string,
+  topic: string,
+  extra: Record<string, Prisma.InputJsonValue | null> = {},
+): Promise<void> {
+  await outbox(tx, topic, 'campaign_invitation', inv.id, {
+    invitationId: inv.id,
+    campaignId: inv.campaignId,
+    type: inv.type,
+    creatorId: inv.creatorId,
+    from,
+    to,
+    ...extra,
+  });
 }
 
 async function reload(tx: Tx, id: string): Promise<Campaign> {
@@ -187,7 +275,7 @@ async function reload(tx: Tx, id: string): Promise<Campaign> {
   return c;
 }
 
-/** Notify every ACTIVE creator member of the campaign (dedupe per event). */
+/** Notify every ACTIVE creator member of the campaign (dedupe per event; shared with the worker). */
 async function notifyMembers(
   tx: Tx,
   c: Campaign,
@@ -196,20 +284,7 @@ async function notifyMembers(
   body: string,
   dedupeKey: string,
 ) {
-  const members = await tx.campaignMember.findMany({
-    where: { campaignId: c.id, status: 'ACTIVE' },
-    select: { creatorId: true },
-  });
-  for (const m of members) {
-    await notify(tx, {
-      userId: m.creatorId,
-      type,
-      title,
-      body,
-      data: { campaignId: c.id, slug: c.slug },
-      dedupeKey,
-    });
-  }
+  await notifyCampaignMembers(tx, c, { type, title, body, dedupeKey });
 }
 
 /** Owners and admins of the campaign's organization (review decisions, MS §38). */
@@ -493,10 +568,7 @@ export async function saveDraft(
     data.visibility !== undefined &&
     data.visibility !== 'PRIVATE'
   ) {
-    await tx.campaignInvitation.updateMany({
-      where: { campaignId: c.id, status: 'PENDING' },
-      data: { status: 'REVOKED' },
-    });
+    await revokeInvitationsLeavingPrivate(tx, actor, c);
   }
 
   if (reqs) {
@@ -547,28 +619,75 @@ export async function saveDraft(
     },
     metadata: { changedFields: keys.sort() },
   });
-  if (returningToDraft) {
-    // C20: REJECTED -> DRAFT when the brand edits to resubmit.
-    await audit(tx, actor.req, {
-      action: 'campaign.returned_to_draft',
-      entityType: 'campaign',
-      entityId: c.id,
+  if (returningToDraft) await recordReturnedToDraft(tx, actor, c, version);
+  return tx.campaign.findUniqueOrThrow({ where: { id: c.id } });
+}
+
+/**
+ * C20 (REJECTED -> DRAFT, "brand edits to resubmit"): the audit row and outbox event for an edit
+ * that already moved the row (`version` is the new version). The builder save and asset changes
+ * both record it here, so either kind of edit lets the brand resubmit.
+ */
+async function recordReturnedToDraft(
+  tx: Tx,
+  actor: Actor,
+  c: Campaign,
+  version: number,
+  extra: Record<string, Prisma.InputJsonValue> = {},
+) {
+  await audit(tx, actor.req, {
+    action: 'campaign.returned_to_draft',
+    entityType: 'campaign',
+    entityId: c.id,
+    organizationId: c.organizationId,
+    actorUserId: actor.userId,
+    before: { status: 'REJECTED', version: c.version },
+    after: { status: 'DRAFT', version },
+    metadata: { from: 'REJECTED', to: 'DRAFT', reason: 'edited after rejection', ...extra },
+  });
+  await outbox(tx, statusTopic('DRAFT'), 'campaign', c.id, {
+    campaignId: c.id,
+    organizationId: c.organizationId,
+    from: 'REJECTED',
+    to: 'DRAFT',
+    version,
+    actorUserId: actor.userId,
+  });
+}
+
+/**
+ * F6: a campaign leaving PRIVATE revokes its PENDING invitations. This is an automatic
+ * consequence of the brand's save (P-6), so each one is a system transition naming the user
+ * and action behind it. UPDATE ... RETURNING yields exactly the rows this statement changed, so
+ * each gets one audit row and one outbox event even if another request races it.
+ */
+async function revokeInvitationsLeavingPrivate(tx: Tx, actor: Actor, c: Campaign) {
+  const revoked = await tx.campaignInvitation.updateManyAndReturn({
+    where: { campaignId: c.id, status: 'PENDING' },
+    data: { status: 'REVOKED' },
+    select: { id: true, campaignId: true, type: true, creatorId: true },
+  });
+  for (const inv of revoked) {
+    await systemAudit(tx, actor.req, {
+      action: 'campaign.invitation_revoked',
+      entityType: 'campaign_invitation',
+      entityId: inv.id,
       organizationId: c.organizationId,
-      actorUserId: actor.userId,
-      before: { status: 'REJECTED', version: c.version },
-      after: { status: 'DRAFT', version },
-      metadata: { from: 'REJECTED', to: 'DRAFT', reason: 'edited after rejection' },
+      before: { status: 'PENDING' },
+      after: { status: 'REVOKED' },
+      metadata: {
+        type: inv.type,
+        from: 'PENDING',
+        to: 'REVOKED',
+        reason: 'campaign is no longer private',
+        initiatedByUserId: actor.userId,
+        causedByAction: 'campaign.draft_saved',
+      },
     });
-    await outbox(tx, statusTopic('DRAFT'), 'campaign', c.id, {
-      campaignId: c.id,
-      organizationId: c.organizationId,
-      from: 'REJECTED',
-      to: 'DRAFT',
-      version,
-      actorUserId: actor.userId,
+    await invitationOutbox(tx, inv, 'PENDING', 'REVOKED', invitationTopic('REVOKED'), {
+      reason: 'campaign is no longer private',
     });
   }
-  return tx.campaign.findUniqueOrThrow({ where: { id: c.id } });
 }
 
 /** MS §35: delete only eligible drafts; anything with a funding record is preserved. */
@@ -859,14 +978,8 @@ export async function brandTransition(
         from: ['ACTIVE', 'PAUSED'],
         action: 'campaign.submissions_closed',
       });
-      await notifyMembers(
-        tx,
-        c,
-        'campaign_ending',
-        'Campaign submissions closed',
-        `"${c.title}" is no longer accepting new submissions.`,
-        `campaign_ending:${c.id}:v${r.version}`,
-      );
+      // Same notice as the deadline job (apps/worker campaign-expiration, R-8).
+      await notifyCampaignMembers(tx, c, submissionsClosedNotice(c, r.version));
       return r;
     }
     case 'cancel':
@@ -902,7 +1015,8 @@ type AssetAccess = (typeof ASSET_ACCESS)[number];
 
 /**
  * F5: what reviewers approved must not change silently.
- * - DRAFT, REJECTED: assets change freely (the campaign has not been approved).
+ * - DRAFT, REJECTED: assets change freely (the campaign has not been approved). A change on a
+ *   REJECTED campaign is a brand edit, so it returns the campaign to DRAFT (C20, R-4).
  * - APPROVED, FUNDING_REQUIRED, SCHEDULED: any asset change is material; it is applied and
  *   the approval is invalidated in the same transaction (C22: back to PENDING_REVIEW).
  * - PENDING_REVIEW and every live or final state: refused with ASSETS_LOCKED.
@@ -927,14 +1041,30 @@ async function lockForAssetChange(tx: Tx, c: Campaign): Promise<Campaign> {
   return fresh;
 }
 
-async function invalidateApprovalIfNeeded(
+/**
+ * State consequence of an asset change on the locked row:
+ * - REJECTED -> DRAFT (C20): the brand's own edit, recorded like a builder save.
+ * - APPROVED, FUNDING_REQUIRED, SCHEDULED -> PENDING_REVIEW (C22): an automatic consequence,
+ *   recorded as a system transition naming the user and the asset action (P-6).
+ */
+async function afterAssetChange(
   tx: Tx,
   actor: Actor,
   fresh: Campaign,
   change: 'asset_added' | 'asset_removed',
 ) {
-  if (!ASSETS_RE_REVIEW.includes(fresh.status as CampaignStatus)) return null;
-  return applyTransition(tx, actor, fresh, {
+  if (fresh.status === 'REJECTED') {
+    const r = await tx.campaign.updateMany({
+      where: { id: fresh.id, status: 'REJECTED', version: fresh.version, deletedAt: null },
+      data: { status: 'DRAFT', version: { increment: 1 } },
+    });
+    // The row is locked FOR UPDATE, so this cannot miss; guarded anyway.
+    if (r.count !== 1) throw versionErr(fresh.version + 1);
+    await recordReturnedToDraft(tx, actor, fresh, fresh.version + 1, { change });
+    return;
+  }
+  if (!ASSETS_RE_REVIEW.includes(fresh.status as CampaignStatus)) return;
+  await applyTransition(tx, actor, fresh, {
     to: 'PENDING_REVIEW',
     from: ASSETS_RE_REVIEW,
     expectedVersion: fresh.version,
@@ -946,6 +1076,7 @@ async function invalidateApprovalIfNeeded(
       reviewedAt: null,
       reviewNote: null,
     },
+    causedBy: { initiatedByUserId: actor.userId, causedByAction: `campaign.${change}` },
     after: async () => ({ change }),
   });
 }
@@ -981,7 +1112,7 @@ export async function addAsset(
       campaignStatus: fresh.status,
     },
   });
-  await invalidateApprovalIfNeeded(tx, actor, fresh, 'asset_added');
+  await afterAssetChange(tx, actor, fresh, 'asset_added');
   return asset;
 }
 
@@ -1000,7 +1131,7 @@ export async function removeAsset(tx: Tx, actor: Actor, c: Campaign, assetId: st
     actorUserId: actor.userId,
     metadata: { assetId, campaignStatus: fresh.status },
   });
-  await invalidateApprovalIfNeeded(tx, actor, fresh, 'asset_removed');
+  await afterAssetChange(tx, actor, fresh, 'asset_removed');
 }
 
 // ───────────── sandbox funding (D-022) ─────────────
@@ -1113,12 +1244,13 @@ export async function adminDecision(
     ).getStatus(c.id, c.requestedRewardBudgetMinor);
     if (funding.status !== 'simulated_funded') {
       const fresh = await reload(tx, c.id);
+      // An automatic consequence of the approval: the system's transition (P-6).
       result = await applyTransition(tx, actor, fresh, {
         expectedVersion: fresh.version,
         to: 'FUNDING_REQUIRED',
         from: ['APPROVED'],
         action: 'campaign.funding_required',
-        actorType: 'system',
+        causedBy: { initiatedByUserId: actor.userId, causedByAction: 'campaign.approved' },
         reason: 'funding not confirmed',
       });
       body = `"${c.title}" was approved. Funding is required before it can be published.`;

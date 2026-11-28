@@ -6,6 +6,7 @@ import type { AppContext } from '../../context';
 import { audit, outbox } from '../../lib/audit';
 import { AppError, iso } from '../../lib/http';
 import { loadCampaignForViewer } from '../campaigns/access';
+import { invitationOutbox, invitationTopic } from '../campaigns/service';
 import {
   blockerError,
   campaignAvailability,
@@ -196,14 +197,24 @@ export async function joinCampaign(
       invitationId: invitation?.id,
       openJoin: true,
     });
-    if (invitation) await consumeInvitation(tx, req, invitation.id, campaign.organizationId);
+    if (invitation) await consumeInvitation(tx, req, invitation.id, campaign, m.id);
     return m;
   });
   return membershipDto(member);
 }
 
-/** Use one invitation atomically: never beyond max_uses, never after expiry or revocation. */
-async function consumeInvitation(tx: Tx, req: Request, invitationId: string, orgId: string) {
+/**
+ * Use one invitation atomically: never beyond max_uses, never after expiry or revocation.
+ * ASSIGNED: PENDING -> ACCEPTED (outbox `campaign_invitation.accepted`). LINK: stays PENDING for
+ * others and only its use count moves (outbox `campaign_invitation.used`).
+ */
+async function consumeInvitation(
+  tx: Tx,
+  req: Request,
+  invitationId: string,
+  campaign: { id: string; organizationId: string },
+  membershipId: string,
+) {
   const rows = await tx.$queryRaw<{ type: string; status: string; use_count: number }[]>`
     UPDATE campaign_invitations
        SET use_count = use_count + 1,
@@ -221,11 +232,20 @@ async function consumeInvitation(tx: Tx, req: Request, invitationId: string, org
     action: 'campaign.invitation_used',
     entityType: 'campaign_invitation',
     entityId: invitationId,
-    organizationId: orgId,
+    organizationId: campaign.organizationId,
     before: { status: 'PENDING', useCount: used.use_count - 1 },
     after: { status: used.status, useCount: used.use_count },
     metadata: { type: used.type, from: 'PENDING', to: used.status },
   });
+  const accepted = used.type === 'ASSIGNED';
+  await invitationOutbox(
+    tx,
+    { id: invitationId, campaignId: campaign.id, type: used.type, creatorId: req.auth!.userId },
+    'PENDING',
+    used.status,
+    invitationTopic(accepted ? 'ACCEPTED' : 'USED'),
+    { useCount: used.use_count, membershipId },
+  );
 }
 
 /** POST /campaigns/:id/leave: ACTIVE -> LEFT (SM §7). */
@@ -378,7 +398,7 @@ export async function acceptInvitation(ctx: AppContext, req: Request, tokenOrId:
       joinedVia: 'INVITATION',
       invitationId: inv.id,
     });
-    await consumeInvitation(tx, req, inv.id, inv.campaign.organizationId);
+    await consumeInvitation(tx, req, inv.id, inv.campaign, m.id);
     return m;
   });
   return {
@@ -409,6 +429,10 @@ export async function declineInvitation(ctx: AppContext, req: Request, tokenOrId
       after: { status: to },
       metadata: { type: inv.type, from: 'PENDING', to },
     });
+    // Only the ASSIGNED decline is a transition (a LINK keeps its state), so only it is an event.
+    if (inv.type === 'ASSIGNED') {
+      await invitationOutbox(tx, inv, 'PENDING', 'DECLINED', invitationTopic('DECLINED'));
+    }
     return {
       invitationId: inv.id,
       campaignId: inv.campaignId,

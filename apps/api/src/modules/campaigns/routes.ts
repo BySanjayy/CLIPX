@@ -1,4 +1,4 @@
-import { platformStaffActorIds } from '../../lib/actors';
+import { brandFeedActors, PLATFORM_TEAM_NAME } from '../../lib/actors';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
@@ -432,39 +432,30 @@ export function campaignRoutes(ctx: AppContext): Router {
       },
     });
     const page = rows.slice(0, limit);
-    const actorIds = [...new Set(page.map((a) => a.actorUserId).filter((x): x is string => !!x))];
-    const actors = new Map(
-      (
-        await ctx.db.user.findMany({
-          where: { id: { in: actorIds } },
-          select: { id: true, displayName: true },
-        })
-      ).map((u) => [u.id, u.displayName]),
-    );
-    // Platform staff outside this organization render as "Platform team" (no id).
-    const staffIds = await platformStaffActorIds(ctx.db, actorIds, campaign.organizationId);
-    const isStaff = (uid: string) => staffIds.has(uid);
+    // Same identities as the organization feed (lib/actors.ts): staff as "Platform team" (no
+    // id), also for past admin rows of former staff; creators by public profile name only.
+    const actorOf = await brandFeedActors(ctx.db, campaign.organizationId, page);
     send(
       req,
       res,
       200,
-      page.map((a) => ({
-        id: a.id,
-        action: a.action,
-        actor: !a.actorUserId
-          ? { userId: null, displayName: null, type: a.actorType }
-          : isStaff(a.actorUserId)
-            ? { userId: null, displayName: 'Platform team', type: 'staff' }
-            : {
-                userId: a.actorUserId,
-                displayName: actors.get(a.actorUserId) ?? null,
-                type: a.actorType,
-              },
-        before: showSnapshots ? a.before : null,
-        after: showSnapshots ? a.after : null,
-        metadata: showSnapshots ? a.metadata : null,
-        createdAt: iso(a.createdAt),
-      })),
+      page.map((a) => {
+        const who = actorOf(a);
+        return {
+          id: a.id,
+          action: a.action,
+          actor:
+            who.kind === 'none'
+              ? { userId: null, displayName: null, type: a.actorType }
+              : who.kind === 'staff'
+                ? { userId: null, displayName: PLATFORM_TEAM_NAME, type: 'staff' }
+                : { userId: who.userId, displayName: who.displayName, type: a.actorType },
+          before: showSnapshots ? a.before : null,
+          after: showSnapshots ? a.after : null,
+          metadata: showSnapshots ? a.metadata : null,
+          createdAt: iso(a.createdAt),
+        };
+      }),
       { limit, nextCursor: rows.length > limit ? page[page.length - 1]!.id : null },
     );
   });

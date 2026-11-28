@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import { isLocalOrTest, LOCAL_TEST_ONLY_GATES } from '@clipx/config';
 import type { FeatureFlagKey } from '@clipx/config/flags';
 import { isFlagEnabled } from '@clipx/database';
 import {
@@ -37,6 +38,17 @@ type EnvGate =
   | 'ADMIN_APPROVALS_ENABLED';
 
 /**
+ * An env hard gate as seen by the running app. Local/test-only gates (D-023, D-025) read as
+ * off outside local and test even if a value slipped past config validation (P-3).
+ */
+export function envGateOn(env: AppContext['env'], gate: EnvGate | 'UPLOADS_DEV_SCAN_AUTOCLEAN') {
+  if ((LOCAL_TEST_ONLY_GATES as readonly string[]).includes(gate) && !isLocalOrTest(env.APP_ENV)) {
+    return false;
+  }
+  return env[gate];
+}
+
+/**
  * Route guard: the capability is on only when the env hard gate is on and (if given)
  * the runtime flag is on. Off = 404 for simulation routes (they "do not exist"), or
  * FEATURE_DISABLED for real features, chosen by `whenOff`.
@@ -48,7 +60,7 @@ export function requireCapability(
   whenOff: 'not_found' | 'disabled' = 'not_found',
 ): RequestHandler {
   return async (_req, _res, next) => {
-    const on = ctx.env[envGate] && (flag ? await isFlagEnabled(ctx.db, flag) : true);
+    const on = envGateOn(ctx.env, envGate) && (flag ? await isFlagEnabled(ctx.db, flag) : true);
     if (on) return next();
     next(whenOff === 'not_found' ? new AppError('NOT_FOUND') : new AppError('FEATURE_DISABLED'));
   };
@@ -63,8 +75,7 @@ export function storage(): StorageAdapter {
   return storageSingleton;
 }
 
+/** D-025: the auto-clean stub marks files clean WITHOUT scanning: local and test only (P-3). */
 export function scanner(ctx: AppContext): MalwareScanner {
-  return ctx.env.UPLOADS_DEV_SCAN_AUTOCLEAN && ctx.env.APP_ENV !== 'production'
-    ? devAutocleanScanner
-    : noScanner;
+  return envGateOn(ctx.env, 'UPLOADS_DEV_SCAN_AUTOCLEAN') ? devAutocleanScanner : noScanner;
 }

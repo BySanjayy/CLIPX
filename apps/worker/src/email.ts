@@ -84,7 +84,16 @@ export function safeText(input: string, max: number): string {
   );
 }
 
-/** MS §41 notification email (topic email.notification, queued by the API's notify()). */
+/**
+ * Where a notification email sends the reader, by notification type (fixed paths only, never
+ * built from payload values). Types not listed link to the sign-in page.
+ */
+const NOTIFICATION_PATHS: Readonly<Record<string, string>> = {
+  // R-1: assigned private-campaign invitations are listed for the creator there.
+  campaign_invitation: '/creator/invitations',
+};
+
+/** MS §41 notification email (topic email.notification, queued by notify()). */
 function renderNotification(to: string, payload: Payload, webOrigin: string): EmailMessage | null {
   const title = safeText(str(payload, 'title'), 160);
   const body = safeText(str(payload, 'body'), 1000);
@@ -92,10 +101,14 @@ function renderNotification(to: string, payload: Payload, webOrigin: string): Em
   // The subject line never carries even a defanged link: fall back to a generic subject.
   const subject =
     title && !title.includes(LINK_REMOVED) ? title : `You have a new ${BRAND.name} notification`;
+  const type = str(payload, 'type');
+  const path = Object.prototype.hasOwnProperty.call(NOTIFICATION_PATHS, type)
+    ? NOTIFICATION_PATHS[type]
+    : '/login';
   return {
     to,
     subject,
-    text: `${body || subject}\n\nSign in to see the details: ${webOrigin}/login\n\nYou can choose which emails you receive in your ${BRAND.name} notification settings.`,
+    text: `${body || subject}\n\nSign in to see the details: ${webOrigin}${path}\n\nYou can choose which emails you receive in your ${BRAND.name} notification settings.`,
   };
 }
 

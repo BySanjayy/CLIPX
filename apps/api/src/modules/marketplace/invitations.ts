@@ -1,18 +1,23 @@
 import type { Request } from 'express';
-import type {
-  CampaignInvitationDto,
-  CampaignInvitationStatus,
-  CampaignStatus,
-  CreateCampaignInvitationRequest,
-  PageMeta,
+import {
+  JOINABLE_STATUSES,
+  type CampaignInvitationDto,
+  type CampaignInvitationStatus,
+  type CampaignStatus,
+  type CreateCampaignInvitationRequest,
+  type CreatorInvitationDto,
+  type PageMeta,
 } from '@clipx/contracts';
 import type { CampaignInvitationModel } from '@clipx/database';
 import { newOpaqueToken, sha256Hex } from '@clipx/utilities';
 import type { AppContext } from '../../context';
-import { audit, outbox } from '../../lib/audit';
+import { audit } from '../../lib/audit';
 import { AppError, iso } from '../../lib/http';
 import { notify } from '../../lib/notify';
 import { requireCampaignOrgPermission } from '../campaigns/access';
+import { invitationOutbox, invitationTopic, systemAudit } from '../campaigns/service';
+import { buildCards } from './discovery';
+import { loadCreatorContext } from './eligibility';
 import { idCursorArgs, idPage, isUniqueViolation } from './shared';
 
 /** D-030 abuse caps, applied to campaign invitations as well (chosen). */
@@ -125,7 +130,11 @@ export async function createInvitation(
   const inv = await ctx.db.$transaction(async (tx) => {
     let created: CampaignInvitationModel;
     if (creatorId) {
-      await tx.campaignInvitation.updateMany({
+      // A stale PENDING row would block the one-pending-per-creator index. Expiring it is the
+      // system's transition (time passed), not the inviter's: one audit row + outbox each.
+      // UPDATE ... RETURNING names exactly the rows changed here, so a concurrent expiry job
+      // cannot record the same row twice.
+      const expired = await tx.campaignInvitation.updateManyAndReturn({
         where: {
           campaignId,
           creatorId,
@@ -134,7 +143,28 @@ export async function createInvitation(
           expiresAt: { lte: new Date(now) },
         },
         data: { status: 'EXPIRED' },
+        select: { id: true, campaignId: true, type: true, creatorId: true },
       });
+      for (const e of expired) {
+        await systemAudit(tx, req, {
+          action: 'campaign.invitation_expired',
+          entityType: 'campaign_invitation',
+          entityId: e.id,
+          organizationId: campaign.organizationId,
+          before: { status: 'PENDING' },
+          after: { status: 'EXPIRED' },
+          metadata: {
+            type: e.type,
+            from: 'PENDING',
+            to: 'EXPIRED',
+            reason: 'expires_at passed',
+            sweep: 'campaign_invitation_create',
+          },
+        });
+        await invitationOutbox(tx, e, 'PENDING', 'EXPIRED', invitationTopic('EXPIRED'), {
+          reason: 'expires_at passed',
+        });
+      }
     }
     try {
       created = await tx.campaignInvitation.create({
@@ -159,17 +189,19 @@ export async function createInvitation(
       entityType: 'campaign_invitation',
       entityId: created.id,
       organizationId: campaign.organizationId,
+      before: { status: null },
       after: {
+        status: 'PENDING',
         type: input.type,
         creatorId,
         maxUses: created.maxUses,
         expiresAt: iso(created.expiresAt),
       },
+      metadata: { from: null, to: 'PENDING' },
     });
-    await outbox(tx, 'campaign.invitation_created', 'campaign_invitation', created.id, {
-      campaignId,
-      type: input.type,
-      creatorId,
+    await invitationOutbox(tx, created, null, 'PENDING', invitationTopic('PENDING'), {
+      maxUses: created.maxUses,
+      expiresAt: iso(created.expiresAt),
     });
     if (creatorId) {
       await notify(tx, {
@@ -213,6 +245,75 @@ export async function listInvitations(
   return { data: page.map((i) => invitationDto(i, handles, now)), meta };
 }
 
+/**
+ * GET /creators/me/invitations (R-1): the caller's own ASSIGNED invitations that are PENDING and
+ * unexpired, on a non-deleted PRIVATE campaign in a state POST /campaigns/:id/join accepts
+ * (JOINABLE_STATUSES), newest first. LINK invitations are never listed (they are bound to no
+ * one) and no token is ever returned. Each item carries its campaign's discovery card, whose
+ * joinStatus/joinBlocker say whether the creator can join right now.
+ */
+export async function myInvitations(
+  ctx: AppContext,
+  req: Request,
+  q: { limit: number; cursor?: string },
+): Promise<{ data: CreatorInvitationDto[]; meta: PageMeta }> {
+  const uid = req.auth!.userId;
+  const cursor = idCursorArgs(q.cursor);
+  if (cursor.cursor) {
+    // The cursor must name one of the caller's own invitations; another creator's id would
+    // otherwise position the page by a row the caller cannot see.
+    const own = await ctx.db.campaignInvitation.findFirst({
+      where: { id: cursor.cursor.id, creatorId: uid, type: 'ASSIGNED' },
+      select: { id: true },
+    });
+    if (!own) {
+      throw new AppError('VALIDATION_FAILED', 'The page cursor is invalid.', {
+        fields: { cursor: 'Invalid cursor' },
+      });
+    }
+  }
+  const rows = await ctx.db.campaignInvitation.findMany({
+    where: {
+      creatorId: uid,
+      type: 'ASSIGNED',
+      status: 'PENDING',
+      expiresAt: { gt: new Date() },
+      campaign: {
+        deletedAt: null,
+        visibility: 'PRIVATE',
+        status: { in: [...JOINABLE_STATUSES] },
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: q.limit + 1,
+    ...cursor,
+  });
+  const { page, meta } = idPage(rows, q.limit);
+  if (!page.length) return { data: [], meta };
+  const cards = await buildCards(
+    ctx,
+    page.map((i) => i.campaignId),
+    await loadCreatorContext(ctx, uid),
+  );
+  const cardOf = new Map(cards.map((c) => [c.id, c]));
+  const data = page.flatMap((i): CreatorInvitationDto[] => {
+    const campaign = cardOf.get(i.campaignId);
+    return campaign
+      ? [
+          {
+            id: i.id,
+            type: 'ASSIGNED',
+            status: 'PENDING',
+            expiresAt: iso(i.expiresAt),
+            createdAt: iso(i.createdAt),
+            campaign,
+          },
+        ]
+      : [];
+  });
+  return { data, meta };
+}
+
 /** DELETE /campaigns/:id/invitations/:invitationId: PENDING -> REVOKED. */
 export async function revokeInvitation(
   ctx: AppContext,
@@ -247,7 +348,9 @@ export async function revokeInvitation(
       organizationId: campaign.organizationId,
       before: { status: 'PENDING' },
       after: { status: 'REVOKED' },
+      metadata: { type: inv.type, from: 'PENDING', to: 'REVOKED' },
     });
+    await invitationOutbox(tx, inv, 'PENDING', 'REVOKED', invitationTopic('REVOKED'));
     return tx.campaignInvitation.findUniqueOrThrow({ where: { id: invitationId } });
   });
   const profile = updated.creatorId

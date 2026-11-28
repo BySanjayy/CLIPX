@@ -4,6 +4,20 @@ const bool = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' |
 /** `FOO=` in an env file is an empty string; treat it as unset so defaults apply. */
 const optionalString = z.preprocess((v) => (v === '' ? undefined : v), z.string().optional());
 
+export const APP_ENVS = ['local', 'test', 'dev', 'staging', 'production'] as const;
+export type AppEnv = (typeof APP_ENVS)[number];
+
+/** Environments where local-only simulation tooling may run (D-023, D-025). */
+export function isLocalOrTest(appEnv: AppEnv): boolean {
+  return appEnv === 'local' || appEnv === 'test';
+}
+
+/** Env hard gates that only local and test may turn on (refused in dev, staging, production). */
+export const LOCAL_TEST_ONLY_GATES = [
+  'SANDBOX_PLATFORM_CONNECTIONS_ENABLED',
+  'UPLOADS_DEV_SCAN_AUTOCLEAN',
+] as const;
+
 /**
  * Server environment schema. Parsed once at process start; the process refuses
  * to boot on invalid config (fail fast, no silent defaults for secrets).
@@ -11,7 +25,7 @@ const optionalString = z.preprocess((v) => (v === '' ? undefined : v), z.string(
 export const serverEnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    APP_ENV: z.enum(['local', 'test', 'dev', 'staging', 'production']).default('local'),
+    APP_ENV: z.enum(APP_ENVS).default('local'),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -121,19 +135,26 @@ export const serverEnvSchema = z
         message: 'must name proxies explicitly; hop counts and "true" are not allowed (D-019)',
       });
     }
-    if (env.APP_ENV === 'production') {
-      const simulation: (keyof typeof env)[] = [
-        'SANDBOX_FUNDING_ENABLED',
-        'SANDBOX_PLATFORM_CONNECTIONS_ENABLED',
-        'UPLOADS_DEV_SCAN_AUTOCLEAN',
-      ];
-      for (const k of simulation)
+    // D-023, D-025 (P-3): simulated platform connections and the scan-skipping upload stub are
+    // local/test tooling. Refused in every deployed environment (dev, staging, production),
+    // where uploads could otherwise be marked clean without a scan.
+    if (!isLocalOrTest(env.APP_ENV)) {
+      for (const k of LOCAL_TEST_ONLY_GATES)
         if (env[k])
           ctx.addIssue({
             code: 'custom',
             path: [k],
-            message: 'simulation is never allowed in production',
+            message: `local and test only; refused in ${env.APP_ENV} (D-023, D-025)`,
           });
+    }
+    if (env.APP_ENV === 'production') {
+      // D-022: simulated funding may run in dev and staging, never in production.
+      if (env.SANDBOX_FUNDING_ENABLED)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SANDBOX_FUNDING_ENABLED'],
+          message: 'simulation is never allowed in production',
+        });
       if (env.UPLOADS_ENABLED)
         ctx.addIssue({
           code: 'custom',

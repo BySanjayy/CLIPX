@@ -28,6 +28,8 @@ type Res = Awaited<ReturnType<TestClient['get']>>;
 let h: ApiHarness;
 let owner: BrandActor;
 let reviewer: Actor;
+/** Support staff for /admin/support (support_agent; platform_admin may not change tickets). */
+let supportAgent: Actor;
 let fan: Actor;
 let agencyOwner: Actor;
 let agencyOrgId: string;
@@ -119,6 +121,11 @@ beforeAll(async () => {
   await h.grantPlatformRole(email, 'platform_admin');
   await rc.post(`${API}/auth/reauthenticate`, { password: PASSWORD }).expect(200);
   reviewer = { client: rc, userId: await h.userId(email), email };
+  const sEmail = `support-${uniq()}@example.com`;
+  const sc = await h.registerVerifiedUser(sEmail);
+  await h.grantPlatformRole(sEmail, 'support_agent');
+  await sc.post(`${API}/auth/reauthenticate`, { password: PASSWORD }).expect(200);
+  supportAgent = { client: sc, userId: await h.userId(sEmail), email: sEmail };
   fan = await creator(h, { handle: `fan_${uniq()}` });
   await connect(h, fan.userId, 'YOUTUBE');
   const aEmail = `agency-${uniq()}@example.com`;
@@ -135,7 +142,9 @@ afterAll(async () => h?.close());
 beforeEach(() => h.rebuild());
 
 describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
-  it('records C1..C11, C14, C15, C17..C20, review decisions and simulated funding with actor, from/to, reason and request id', async () => {
+  // C7 is a direct UPDATE stand-in here (the job is tested in apps/worker); C5, C11-C15 and C19
+  // are not exercised by this test (C15 and C21 from REJECTED are in the next one).
+  it('records C1-C4, C6, C8-C10, C16-C18, C20, C21, review decisions and simulated funding with actor, from/to, reason and request id', async () => {
     const user = { actorUserId: owner.userId, actorType: 'user', organizationId: owner.orgId };
     const admin = { actorUserId: reviewer.userId, actorType: 'admin', organizationId: owner.orgId };
     const d = await draftViaApi('Audit Lifecycle Campaign');
@@ -205,13 +214,21 @@ describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
       after: { status: 'APPROVED', version: pendingVersion + 1 },
       metadata: { from: 'PENDING_REVIEW', to: 'APPROVED', reason: 'Disclosure added' },
     });
+    // P-6 (deliberate change): the automatic step is the system's, not the reviewer's; the
+    // reviewer and the action that caused it are named in metadata.
     await audited(res, 'campaign.funding_required', d.id, {
-      actorUserId: reviewer.userId,
+      actorUserId: null,
       actorType: 'system',
       organizationId: owner.orgId,
       before: { status: 'APPROVED', version: pendingVersion + 1 },
       after: { status: 'FUNDING_REQUIRED', version: pendingVersion + 2 },
-      metadata: { from: 'APPROVED', to: 'FUNDING_REQUIRED', reason: 'funding not confirmed' },
+      metadata: {
+        from: 'APPROVED',
+        to: 'FUNDING_REQUIRED',
+        reason: 'funding not confirmed',
+        initiatedByUserId: reviewer.userId,
+        causedByAction: 'campaign.approved',
+      },
     });
     expect(versionOf(res)).toBe(pendingVersion + 2);
 
@@ -234,7 +251,7 @@ describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
       },
     });
 
-    // C5 publish (optional reason; freezes rule version 1).
+    // C6 publish from FUNDING_REQUIRED (optional reason; freezes rule version 1).
     res = await brandAction(d.id, 'publish', versionOf(res), 'Launch now');
     await audited(res, 'campaign.published', d.id, {
       ...user,
@@ -281,12 +298,20 @@ describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
       v = versionOf(res);
     }
 
-    // Every audit row of this campaign names an actor and carries a request id.
+    // Every audit row of this campaign carries a request id and names an actor: a user, or for
+    // a system row (P-6) the user whose action caused it.
     const rows = await h.db.auditLog.findMany({ where: { entityId: d.id } });
     expect(rows.length).toBeGreaterThanOrEqual(17);
     for (const r of rows) {
       expect(r.requestId, r.action).toBeTruthy();
-      expect(r.actorUserId, r.action).toBeTruthy();
+      if (r.actorType === 'system') {
+        expect(r.actorUserId, r.action).toBeNull();
+        expect((r.metadata as { initiatedByUserId?: string }).initiatedByUserId, r.action).toBe(
+          reviewer.userId,
+        );
+      } else {
+        expect(r.actorUserId, r.action).toBeTruthy();
+      }
     }
   });
 
@@ -753,14 +778,14 @@ describe('other admin actions and ticket transitions', () => {
       metadata: { category: 'ACCOUNT' },
     });
     const staff = await ok(
-      reviewer.client.post(`${API}/admin/support/tickets/${id}/status`, {
+      supportAgent.client.post(`${API}/admin/support/tickets/${id}/status`, {
         status: 'PENDING_USER',
         expectedVersion: 1,
         reason: 'Asked for the old handle',
       }),
     );
     await audited(staff, 'support_ticket.status_changed', id, {
-      actorUserId: reviewer.userId,
+      actorUserId: supportAgent.userId,
       actorType: 'admin',
       before: { status: 'OPEN', version: 1 },
       after: { status: 'PENDING_USER', version: 2 },

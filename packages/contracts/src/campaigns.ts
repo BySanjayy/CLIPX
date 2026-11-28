@@ -49,7 +49,8 @@ export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
  */
 export const CAMPAIGN_TRANSITIONS: Record<CampaignStatus, readonly CampaignStatus[]> = {
   DRAFT: ['PENDING_REVIEW', 'CANCELLED'],
-  PENDING_REVIEW: ['APPROVED', 'FUNDING_REQUIRED', 'REJECTED', 'CANCELLED', 'SUSPENDED'],
+  // C4 enters FUNDING_REQUIRED from APPROVED only (approval then the automatic funding step).
+  PENDING_REVIEW: ['APPROVED', 'REJECTED', 'CANCELLED', 'SUSPENDED'],
   // PENDING_REVIEW from APPROVED / FUNDING_REQUIRED / SCHEDULED: C22, a material asset change
   // after approval invalidates the approval (F5); it is a side effect, not a brand action.
   APPROVED: ['FUNDING_REQUIRED', 'SCHEDULED', 'CANCELLED', 'SUSPENDED', 'PENDING_REVIEW'],
@@ -108,7 +109,12 @@ export const SUSPENSION_VISIBLE_STATUSES: readonly CampaignStatus[] = [
 
 // ───────────── Reward rules per model (MS §15 step 3/5; BR-202 exclusivity) ─────────────
 // Strict objects: a field belonging to another model is rejected, never silently kept.
-const positiveMoney = moneyStringSchema.refine((v) => BigInt(v) > 0n, 'Must be greater than 0');
+// R-9: refines run even when the format check failed, so never call BigInt on unchecked input
+// (BigInt('1.5') throws, which surfaced as a 500). A malformed value already has its issue.
+const positiveMoney = moneyStringSchema.refine(
+  (v) => !/^-?\d+$/.test(v) || BigInt(v) > 0n,
+  'Must be greater than 0',
+);
 
 export const cpmRulesSchema = z.strictObject({
   ratePerThousandViewsMinor: positiveMoney,

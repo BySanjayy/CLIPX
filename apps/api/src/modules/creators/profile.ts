@@ -186,20 +186,27 @@ async function applyPreferenceChanges(
   userId: string,
   input: PreferenceInput,
 ): Promise<void> {
+  const current = await tx.creatorPreference.findUnique({ where: { userId } });
   if (input.categories?.length) {
-    const known = await tx.campaignCategory.findMany({
-      where: { slug: { in: input.categories }, isActive: true },
-      select: { slug: true },
-    });
+    // R-5: a slug already stored on these preferences stays valid after an administrator
+    // deactivates its category (the screen re-sends it; refusing would block every save and
+    // dropping it would lose the creator's choice). Only newly added slugs must be active.
+    const stored = new Set(current?.categories ?? []);
+    const added = input.categories.filter((s) => !stored.has(s));
+    const known = added.length
+      ? await tx.campaignCategory.findMany({
+          where: { slug: { in: added }, isActive: true },
+          select: { slug: true },
+        })
+      : [];
     const knownSet = new Set(known.map((c) => c.slug));
-    const unknown = input.categories.filter((s) => !knownSet.has(s));
+    const unknown = added.filter((s) => !knownSet.has(s));
     if (unknown.length) {
       throw new AppError('VALIDATION_FAILED', 'Some categories do not exist.', {
         fields: { categories: `Unknown category: ${unknown.join(', ')}` },
       });
     }
   }
-  const current = await tx.creatorPreference.findUnique({ where: { userId } });
   const data = {
     ...(input.contentTypes ? { contentTypes: input.contentTypes } : {}),
     ...(input.platforms ? { platforms: input.platforms } : {}),

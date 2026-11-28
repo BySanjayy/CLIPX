@@ -380,7 +380,9 @@ describe('support tickets', () => {
     staff = await h.registerVerifiedUser(es);
     await h.registerVerifiedUser(es2);
     await h.grantPlatformRole(es, 'support_agent');
-    await h.grantPlatformRole(es2, 'platform_admin');
+    // P-1 (PERMISSIONS_MATRIX §4.2): platform admins no longer work the support queue, so the
+    // second staff member (an assignee) is a support agent too.
+    await h.grantPlatformRole(es2, 'support_agent');
     aId = await h.userId(ea);
     bId = await h.userId(eb);
     staffId = await h.userId(es);
@@ -673,7 +675,8 @@ describe('support tickets', () => {
     // Staff detail: internal note + resolution history; message bodies never enter the audit log.
     const detail = await staff.get(`/api/v1/admin/support/tickets/${t.id}`).expect(200);
     expect(detail.body.data.messages).toHaveLength(3);
-    expect(detail.body.data.requester).toMatchObject({ id: aId });
+    expect(detail.body.data.requester).toMatchObject({ id: aId, emailMasked: true });
+    expect(detail.body.data.requester.email).toMatch(/^s\*\*\*@example\.com$/);
     expect(detail.body.data.history.map((x: { action: string }) => x.action)).toEqual([
       'support_ticket.created',
       'support_ticket.internal_note_added',

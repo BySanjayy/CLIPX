@@ -33,10 +33,11 @@ import {
 
 const applicationInclude = {
   campaign: { include: summaryInclude },
+  // Reviewers see the public profile name or handle, never the account name (D-032 F3), so
+  // the account name is not even loaded.
   creator: {
     select: {
       id: true,
-      displayName: true,
       creatorProfile: { select: { handle: true, displayName: true } },
     },
   },
@@ -245,6 +246,14 @@ export async function decideApplication(
     app.campaignId,
     'campaign:applications:review',
   );
+  // P-2: a reviewer who is also the applicant never decides their own application (like
+  // submission review, PERMISSIONS_MATRIX §4.1); another authorized reviewer must. Checked
+  // after authorization and before any write.
+  if (app.creatorId === req.auth!.userId) {
+    throw new AppError('PERMISSION_DENIED', 'You cannot decide your own application.', {
+      reason: 'reviewer_is_applicant',
+    });
+  }
   const creator = accept ? await loadCreatorContext(ctx, app.creatorId) : null;
   return ctx.db.$transaction(async (tx) => {
     await lockCampaign(tx, app.campaignId);

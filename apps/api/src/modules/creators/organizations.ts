@@ -1,4 +1,4 @@
-import { platformStaffActorIds } from '../../lib/actors';
+import { brandFeedActors, PLATFORM_TEAM_NAME } from '../../lib/actors';
 import type { Request } from 'express';
 import type { BrandDto, createBrandSchema, updateBrandSchema } from '@clipx/contracts';
 import type { Prisma, Tx } from '@clipx/database';
@@ -157,6 +157,7 @@ export async function updateBrand(
  * Audit rows of this organization, newest first. Snapshots (before/after/metadata) only for
  * the organization's own owners/admins (members holding org:update); IP and user agent never.
  * A delegated agency sees campaign work only (D-031), never member or settings events.
+ * Actor names follow lib/actors.ts brandFeedActors (never a creator's private account name).
  */
 export async function listActivity(
   ctx: AppContext,
@@ -181,31 +182,27 @@ export async function listActivity(
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
   });
   const { page, meta } = pageOf(rows, limit);
-  const actorIds = [...new Set(page.map((r) => r.actorUserId).filter((x): x is string => !!x))];
-  const actors = new Map(
-    (
-      await ctx.db.user.findMany({
-        where: { id: { in: actorIds } },
-        select: { id: true, displayName: true },
-      })
-    ).map((u) => [u.id, u.displayName]),
-  );
-  const staffIds = await platformStaffActorIds(ctx.db, actorIds, access.organizationId);
+  // D-032 F2/F3, D-036 R-2/P-4: staff as "Platform team", creators by public profile name.
+  const actorOf = await brandFeedActors(ctx.db, access.organizationId, page);
   return {
-    items: page.map((r) => ({
-      id: r.id,
-      action: r.action,
-      entityType: r.entityType,
-      entityId: r.entityId,
-      actorType: r.actorType,
-      actor: !r.actorUserId
-        ? null
-        : staffIds.has(r.actorUserId)
-          ? { userId: null, displayName: 'Platform team' }
-          : { userId: r.actorUserId, displayName: actors.get(r.actorUserId) ?? null },
-      createdAt: iso(r.createdAt),
-      ...(showSnapshots ? { before: r.before, after: r.after, metadata: r.metadata } : {}),
-    })),
+    items: page.map((r) => {
+      const a = actorOf(r);
+      return {
+        id: r.id,
+        action: r.action,
+        entityType: r.entityType,
+        entityId: r.entityId,
+        actorType: r.actorType,
+        actor:
+          a.kind === 'none'
+            ? null
+            : a.kind === 'staff'
+              ? { userId: null, displayName: PLATFORM_TEAM_NAME }
+              : { userId: a.userId, displayName: a.displayName },
+        createdAt: iso(r.createdAt),
+        ...(showSnapshots ? { before: r.before, after: r.after, metadata: r.metadata } : {}),
+      };
+    }),
     meta,
   };
 }

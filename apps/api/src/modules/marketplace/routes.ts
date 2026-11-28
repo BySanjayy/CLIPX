@@ -197,6 +197,13 @@ export function creatorBookmarkRoutes(ctx: AppContext): Router {
     send(req, res, 200, data, meta);
   });
 
+  /** R-1: the caller's pending assigned private-campaign invitations (never LINK ones). */
+  r.get('/me/invitations', requireAuth, async (req, res) => {
+    const q = parse(simpleListQuerySchema, req.query);
+    const { data, meta } = await invitations.myInvitations(ctx, req, q);
+    send(req, res, 200, data, meta);
+  });
+
   return r;
 }
 

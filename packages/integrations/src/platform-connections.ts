@@ -1,4 +1,4 @@
-import type { ServerEnv } from '@clipx/config';
+import { isLocalOrTest, type ServerEnv } from '@clipx/config';
 import type { PrismaClient } from '@clipx/database';
 
 /**
@@ -45,12 +45,16 @@ export function sandboxConnections(db: PrismaClient): PlatformConnectionCheck {
   };
 }
 
+/**
+ * Sandbox only in local and test (D-023, P-3). Config validation already refuses the gate in
+ * dev, staging and production; this check refuses it again if a value slipped past it.
+ */
 export function platformConnectionsFor(
   env: ServerEnv,
   db: PrismaClient,
   flagOn: boolean,
 ): PlatformConnectionCheck {
-  if (env.APP_ENV === 'production' || !env.SANDBOX_PLATFORM_CONNECTIONS_ENABLED || !flagOn) {
+  if (!isLocalOrTest(env.APP_ENV) || !env.SANDBOX_PLATFORM_CONNECTIONS_ENABLED || !flagOn) {
     return unavailableConnections;
   }
   return sandboxConnections(db);

@@ -95,6 +95,32 @@ describe('notification email rendering', () => {
     expect(msg!.text).not.toContain('evil');
   });
 
+  it('links campaign invitations to the creator invitations page; other types keep /login (R-1)', () => {
+    const invite = renderEmail(
+      'email.notification',
+      {
+        type: 'campaign_invitation',
+        title: 'You are invited to a private campaign',
+        body: 'You were invited to join "Masala Box".',
+        dedupeKey: 'campaign_invitation:1',
+      },
+      'https://app.clipx.test',
+      'x@y.in',
+    );
+    expect(invite!.text).toContain('https://app.clipx.test/creator/invitations');
+    expect(invite!.text).not.toContain('/login');
+    for (const type of ['campaign_paused', 'campaign_ending', 'support_ticket_update', undefined]) {
+      const msg = renderEmail(
+        'email.notification',
+        { ...(type ? { type } : {}), title: 'Hello', body: 'There' },
+        'https://app.clipx.test',
+        'x@y.in',
+      );
+      expect(msg!.text, String(type)).toContain('https://app.clipx.test/login');
+      expect(msg!.text).not.toContain('/creator/invitations');
+    }
+  });
+
   it('renders nothing for an empty notification or a missing recipient', () => {
     expect(
       renderEmail('email.notification', { title: '', body: '' }, 'http://w', 'x@y.in'),

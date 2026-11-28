@@ -97,3 +97,63 @@ describe('loadServerEnv', () => {
     expect(env.SANDBOX_FUNDING_ENABLED).toBe(true);
   });
 });
+
+describe('local/test-only simulation gates (P-3, D-023, D-025)', () => {
+  /** Minimal env that otherwise passes validation in each APP_ENV. */
+  const envFor = (APP_ENV: string): Record<string, string> => ({
+    ...base,
+    APP_ENV,
+    ...(APP_ENV === 'staging' || APP_ENV === 'production'
+      ? {
+          COOKIE_SECURE: 'true',
+          EMAIL_TRANSPORT: 'smtp',
+          SMTP_URL: 'smtp://mail.internal:587',
+          TRUST_PROXY: '10.0.0.0/8',
+          CLIENT_IP_TOPOLOGY_VERIFIED: 'true',
+        }
+      : {}),
+  });
+  const ALL = ['local', 'test', 'dev', 'staging', 'production'] as const;
+  it('every APP_ENV boots with the gates off', () => {
+    for (const appEnv of ALL) {
+      const env = loadServerEnv(envFor(appEnv));
+      expect(env.APP_ENV, appEnv).toBe(appEnv);
+      expect(env.SANDBOX_PLATFORM_CONNECTIONS_ENABLED).toBe(false);
+      expect(env.UPLOADS_DEV_SCAN_AUTOCLEAN).toBe(false);
+    }
+  });
+  for (const gate of [
+    'SANDBOX_PLATFORM_CONNECTIONS_ENABLED',
+    'UPLOADS_DEV_SCAN_AUTOCLEAN',
+  ] as const) {
+    it(`${gate} is accepted in local and test only`, () => {
+      for (const appEnv of ['local', 'test'] as const) {
+        expect(loadServerEnv({ ...envFor(appEnv), [gate]: 'true' })[gate], appEnv).toBe(true);
+      }
+      for (const appEnv of ['dev', 'staging', 'production'] as const) {
+        let err: unknown;
+        try {
+          loadServerEnv({ ...envFor(appEnv), [gate]: 'true' });
+        } catch (e) {
+          err = e;
+        }
+        expect(err, appEnv).toBeInstanceOf(ConfigError);
+        const issues = (err as ConfigError).issues.filter((i) => i.startsWith(`${gate}:`));
+        expect(issues, appEnv).toHaveLength(1);
+        expect(issues[0], appEnv).toMatch(/local and test only/);
+      }
+    });
+  }
+  it('SANDBOX_FUNDING_ENABLED stays allowed everywhere except production (D-022)', () => {
+    for (const appEnv of ['local', 'test', 'dev', 'staging'] as const) {
+      expect(
+        loadServerEnv({ ...envFor(appEnv), SANDBOX_FUNDING_ENABLED: 'true' })
+          .SANDBOX_FUNDING_ENABLED,
+        appEnv,
+      ).toBe(true);
+    }
+    expect(() =>
+      loadServerEnv({ ...envFor('production'), SANDBOX_FUNDING_ENABLED: 'true' }),
+    ).toThrow(/SANDBOX_FUNDING_ENABLED/);
+  });
+});

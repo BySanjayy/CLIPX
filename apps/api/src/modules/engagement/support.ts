@@ -147,6 +147,23 @@ async function requireOwnTicket(ctx: AppContext, req: Request, rawId: unknown) {
   return t;
 }
 
+/**
+ * R-6: lock the ticket row for the rest of the transaction and read it again, so a reply
+ * sees the latest committed status (a concurrent close or escalation either finished before
+ * the lock was granted, or waits for this transaction).
+ */
+async function lockTicket(tx: Tx, id: string): Promise<SupportTicketModel> {
+  await tx.$queryRaw`SELECT id FROM support_tickets WHERE id = ${id}::uuid FOR UPDATE`;
+  return tx.supportTicket.findUniqueOrThrow({ where: { id } });
+}
+
+function ticketChanged(): AppError {
+  return new AppError(
+    'CONFLICT',
+    'This ticket changed while you were viewing it. Reload and try again.',
+  );
+}
+
 function ticketClosed(): AppError {
   return new AppError(
     'CONFLICT',
@@ -278,9 +295,20 @@ export function supportRoutes(ctx: AppContext): Router {
       ctx,
       req,
       async (tx) => {
-        const t = await tx.supportTicket.findUniqueOrThrow({ where: { id: t0.id } });
+        const t = await lockTicket(tx, t0.id);
         if (t.status === 'CLOSED') throw ticketClosed();
         const next: TicketStatus = t.status === 'ESCALATED' ? 'ESCALATED' : 'OPEN';
+        // Version bumps on every requester reply so a staff decision made on a stale view
+        // fails. Guarded on the status and version read under the lock, before any write.
+        const guarded = await tx.supportTicket.updateMany({
+          where: { id: t.id, version: t.version, status: t.status },
+          data: {
+            status: next,
+            version: { increment: 1 },
+            ...(next === 'OPEN' ? { resolvedAt: null } : {}),
+          },
+        });
+        if (guarded.count !== 1) throw ticketChanged();
         const m = await tx.supportMessage.create({
           data: {
             ticketId: t.id,
@@ -290,15 +318,7 @@ export function supportRoutes(ctx: AppContext): Router {
             attachmentFileId: input.attachmentFileId ?? null,
           },
         });
-        // Version bumps on every requester reply so a staff decision made on a stale view fails.
-        const updated = await tx.supportTicket.update({
-          where: { id: t.id },
-          data: {
-            status: next,
-            version: { increment: 1 },
-            ...(next === 'OPEN' ? { resolvedAt: null } : {}),
-          },
-        });
+        const updated = await tx.supportTicket.findUniqueOrThrow({ where: { id: t.id } });
         await audit(tx, req, {
           action: 'support_ticket.requester_replied',
           entityType: 'support_ticket',
@@ -331,12 +351,7 @@ export function supportRoutes(ctx: AppContext): Router {
           resolvedAt: t.resolvedAt ?? new Date(),
         },
       });
-      if (r2.count === 0) {
-        throw new AppError(
-          'CONFLICT',
-          'This ticket changed while you were viewing it. Reload and try again.',
-        );
-      }
+      if (r2.count === 0) throw ticketChanged();
       await audit(tx, req, {
         action: 'support_ticket.closed_by_requester',
         entityType: 'support_ticket',
@@ -364,7 +379,18 @@ export function supportRoutes(ctx: AppContext): Router {
   return r;
 }
 
-// ───────────── Support staff (admin:support:tickets) ─────────────
+// ───────────── Support staff (admin:support:read, admin:support:tickets) ─────────────
+
+/**
+ * P-1 (PERMISSIONS_MATRIX §4.2: support sees masked PII only): staff DTOs never carry the
+ * requester's full email address, for any staff role. First character of the local part and
+ * the full domain, e.g. "a***@example.com".
+ */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return '***';
+  return `${email[0]}***${email.slice(at)}`;
+}
 
 /** Staff view of ticket rows; requester and assignee names resolved in one query per page. */
 async function staffTicketDtos(db: Tx | AppContext['db'], tickets: SupportTicketModel[]) {
@@ -387,7 +413,12 @@ async function staffTicketDtos(db: Tx | AppContext['db'], tickets: SupportTicket
       ...toTicketDto(t),
       organizationId: t.organizationId,
       requester: requester
-        ? { id: requester.id, displayName: requester.displayName, email: requester.email }
+        ? {
+            id: requester.id,
+            displayName: requester.displayName,
+            email: maskEmail(requester.email),
+            emailMasked: true as const,
+          }
         : null,
       assignee: assignee ? { id: assignee.id, displayName: assignee.displayName } : null,
     };
@@ -450,7 +481,7 @@ async function staffTicket(ctx: AppContext, rawId: unknown): Promise<SupportTick
   return t;
 }
 
-/** Holds admin:support:tickets through an unrevoked platform role, and is active. */
+/** Holds admin:support:tickets (can work tickets) through an unrevoked platform role, and is active. */
 async function isSupportStaff(ctx: AppContext, userId: string): Promise<boolean> {
   const user = await ctx.db.user.findUnique({
     where: { id: userId },
@@ -489,10 +520,16 @@ const quoted = (subject: string) =>
 /**
  * Support queue for staff (MS §43 support tools, MS §44 internal notes, escalation and
  * resolution history). Every action is audited; message bodies never enter audit metadata.
+ *
+ * P-1 (PERMISSIONS_MATRIX §4.2 "support tickets / appeals read"): reading the queue, a ticket
+ * and its attachments needs admin:support:read (support agent, risk reviewer, super admin);
+ * replies, internal notes, status changes and assignment also need admin:support:tickets
+ * (support agent, super admin). Platform admins hold neither.
  */
 export function adminSupportRoutes(ctx: AppContext): Router {
   const r = Router();
-  r.use(requirePlatformPermission('admin:support:tickets'));
+  r.use(requirePlatformPermission('admin:support:read'));
+  const canWork = requirePlatformPermission('admin:support:tickets');
 
   /** Queue: oldest first (FIFO work order), filterable by status, category and assignee. */
   r.get('/tickets', async (req, res) => {
@@ -538,7 +575,7 @@ export function adminSupportRoutes(ctx: AppContext): Router {
   });
 
   /** Public reply (notifies the requester) or internal note (never shown or notified). */
-  r.post('/tickets/:id/messages', async (req, res) => {
+  r.post('/tickets/:id/messages', canWork, async (req, res) => {
     const t0 = await staffTicket(ctx, req.params.id);
     const input = parse(staffTicketMessageSchema, req.body);
     const staffId = req.auth!.userId;
@@ -547,8 +584,14 @@ export function adminSupportRoutes(ctx: AppContext): Router {
       ctx,
       req,
       async (tx) => {
-        const t = await tx.supportTicket.findUniqueOrThrow({ where: { id: t0.id } });
+        // R-6: under the row lock, a public reply cannot land on a ticket closed meanwhile.
+        const t = await lockTicket(tx, t0.id);
         if (!input.isInternal && t.status === 'CLOSED') throw ticketClosed();
+        const touched = await tx.supportTicket.updateMany({
+          where: { id: t.id, version: t.version, status: t.status },
+          data: { updatedAt: new Date() },
+        });
+        if (touched.count !== 1) throw ticketChanged();
         const m = await tx.supportMessage.create({
           data: {
             ticketId: t.id,
@@ -558,10 +601,7 @@ export function adminSupportRoutes(ctx: AppContext): Router {
             attachmentFileId: input.attachmentFileId ?? null,
           },
         });
-        const updated = await tx.supportTicket.update({
-          where: { id: t.id },
-          data: { updatedAt: new Date() },
-        });
+        const updated = await tx.supportTicket.findUniqueOrThrow({ where: { id: t.id } });
         if (!input.isInternal) {
           await notifyRequester(
             tx,
@@ -593,7 +633,7 @@ export function adminSupportRoutes(ctx: AppContext): Router {
   });
 
   /** Status change with optimistic concurrency (stale expectedVersion = 409 CONFLICT). */
-  r.post('/tickets/:id/status', async (req, res) => {
+  r.post('/tickets/:id/status', canWork, async (req, res) => {
     const t0 = await staffTicket(ctx, req.params.id);
     const input = parse(staffTicketStatusSchema, req.body);
     const body = await ctx.db.$transaction(async (tx) => {
@@ -653,7 +693,7 @@ export function adminSupportRoutes(ctx: AppContext): Router {
   });
 
   /** Assign to a support staff member (must hold admin:support:tickets), or null to unassign. */
-  r.post('/tickets/:id/assign', async (req, res) => {
+  r.post('/tickets/:id/assign', canWork, async (req, res) => {
     const t0 = await staffTicket(ctx, req.params.id);
     const input = parse(assignTicketSchema, req.body);
     if (input.assigneeUserId && !(await isSupportStaff(ctx, input.assigneeUserId))) {
