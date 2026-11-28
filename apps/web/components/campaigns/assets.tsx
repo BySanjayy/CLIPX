@@ -53,10 +53,11 @@ export function AssetsTab({ campaign }: { campaign: CampaignDetail }) {
   const [removeBusy, setRemoveBusy] = useState(false);
 
   const canEdit = campaignCan(campaign, 'campaign:update') && !LOCKED.has(campaign.status);
-  // A change after approval moves the campaign back to review: refresh its status too.
+  // A change after approval moves the campaign back to review, and a change to a campaign
+  // that was not approved moves it back to draft (C20): refresh its status too.
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ['campaign-assets', campaign.id] });
-    if (RE_REVIEW.has(campaign.status)) {
+    if (RE_REVIEW.has(campaign.status) || campaign.status === 'REJECTED') {
       await qc.invalidateQueries({ queryKey: ['campaign', campaign.id] });
       await qc.invalidateQueries({ queryKey: ['campaign-activity', campaign.id] });
       await qc.invalidateQueries({ queryKey: ['org-campaigns'] });

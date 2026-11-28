@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useForm, type FieldValues, type Path, type UseFormSetError } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
@@ -17,6 +17,7 @@ import {
 import { Alert, Button, Field, Input } from '@clipx/ui';
 import { api, ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
+import { ReferralSignupNote } from './referral-claim';
 
 function useServerErrors<T extends FieldValues>(setError: UseFormSetError<T>) {
   const [formError, setFormError] = useState<string | null>(null);
@@ -116,6 +117,9 @@ export function RegisterForm({ intent }: { intent: 'creator' | 'brand' | 'agency
           If this email can be used, we have sent a verification link. Open it to finish setting up
           your account, then log in.
         </p>
+        <Suspense fallback={null}>
+          <ReferralSignupNote />
+        </Suspense>
         <Button asChild variant="secondary">
           <Link href="/login">Go to log in</Link>
         </Button>
@@ -133,6 +137,9 @@ export function RegisterForm({ intent }: { intent: 'creator' | 'brand' | 'agency
             : 'Create your agency account'}
       </h1>
       {formError && <Alert tone="danger">{formError}</Alert>}
+      <Suspense fallback={null}>
+        <ReferralSignupNote />
+      </Suspense>
       <Field id="displayName" label="Your name" error={form.formState.errors.displayName?.message}>
         {(p) => <Input {...p} autoComplete="name" {...form.register('displayName')} />}
       </Field>

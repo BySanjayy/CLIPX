@@ -25,6 +25,7 @@
   --warning: #b45309;
   --danger: #dc2626;
   --danger-fill: #dc2626; /* white text 4.83:1 */
+  --danger-fill-hover: #b91c1c; /* destructive hover, white text 6.47:1 (opacity-90 fell to 4.30:1) */
   --information: #2563eb;
   /* Payout models (D-004). Fill colours; always pair with a text label. */
   --payout-cpm: #2f5bea;
@@ -38,7 +39,7 @@
 
 [data-theme='dark'] {
   --primary: #047857;
-  --primary-hover: #059669;
+  --primary-hover: #065f46; /* white text 7.68:1 (#059669 was 3.77:1; D-036 R-10) */
   --primary-light: #0b3b2e;
   --primary-ink: #34d399;
   --on-primary: #ffffff;
@@ -57,6 +58,7 @@
   --warning: #fbbf24;
   --danger: #ef4444; /* text on dark */
   --danger-fill: #b91c1c; /* white text 6.47:1; #ef4444 fill fails at 3.76:1 */
+  --danger-fill-hover: #991b1b; /* destructive hover */
   --information: #60a5fa; /* PROPOSED: #2563EB fails on dark */
   --payout-cpm: #5b7ff0;
   --payout-retainer: #d4a843;
@@ -88,6 +90,7 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-danger-fill: var(--danger-fill);
+  --color-danger-fill-hover: var(--danger-fill-hover);
   --color-info: var(--information);
   --color-payout-cpm: var(--payout-cpm);
   --color-payout-retainer: var(--payout-retainer);

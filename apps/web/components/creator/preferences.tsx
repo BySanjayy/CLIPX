@@ -9,6 +9,7 @@ import { api, ApiError } from '@/lib/api';
 import { CONTENT_TYPE_LABEL, PLATFORM_LABEL } from '@/components/marketplace/format';
 import { errorText, useCategories } from '@/components/marketplace/hooks';
 import { CheckboxGroup, joinTags, splitTags, tagError } from './fields';
+import { retiredCategories, retiredLabel } from './retired-categories';
 import { PlatformConnections } from './platform-connections';
 
 export interface PreferenceValues {
@@ -32,6 +33,50 @@ export const toPreferenceBody = (v: PreferenceValues) => ({
   languages: splitTags(v.languages),
 });
 
+/** Stored categories that are no longer offered, each removable (R-5, D-036). */
+function RetiredCategories({
+  id,
+  slugs,
+  onRemove,
+}: {
+  id: string;
+  slugs: string[];
+  onRemove: (slug: string) => void;
+}) {
+  if (slugs.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="retired-categories">
+      <p id={`${id}-retired`} className="text-xs text-fg-muted">
+        These categories you chose earlier are no longer offered. They stay in your preferences
+        until you remove them, and cannot be added again.
+      </p>
+      <ul aria-labelledby={`${id}-retired`} className="flex flex-col gap-2">
+        {slugs.map((slug) => (
+          <li
+            key={slug}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line px-3 py-1"
+          >
+            <span className="text-sm text-fg">
+              {retiredLabel(slug)}{' '}
+              <span className="text-xs text-fg-secondary">(No longer offered)</span>
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-11"
+              aria-label={`Remove ${retiredLabel(slug)} (no longer offered)`}
+              onClick={() => onRemove(slug)}
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** MS §12 step 4 fields, shared by onboarding and settings. */
 export function PreferenceFields({
   value,
@@ -51,14 +96,27 @@ export function PreferenceFields({
       ) : categories.error ? (
         <Alert tone="danger">Categories could not be loaded.</Alert>
       ) : (
-        <CheckboxGroup
-          id={`${id}-categories`}
-          legend="Campaign categories"
-          options={(categories.data ?? []).map((c) => ({ value: c.slug, label: c.name }))}
-          value={value.categories}
-          onChange={(categories) => onChange({ ...value, categories })}
-          error={errors.categories}
-        />
+        <div className="flex flex-col gap-3">
+          <CheckboxGroup
+            id={`${id}-categories`}
+            legend="Campaign categories"
+            options={(categories.data ?? []).map((c) => ({ value: c.slug, label: c.name }))}
+            value={value.categories}
+            onChange={(next) => {
+              // Ticking only changes active categories; retired ones stay as they are.
+              const retired = retiredCategories(value.categories, categories.data ?? []);
+              onChange({ ...value, categories: [...new Set([...retired, ...next])] });
+            }}
+            error={errors.categories}
+          />
+          <RetiredCategories
+            id={`${id}-categories`}
+            slugs={retiredCategories(value.categories, categories.data ?? [])}
+            onRemove={(slug) =>
+              onChange({ ...value, categories: value.categories.filter((c) => c !== slug) })
+            }
+          />
+        </div>
       )}
       <CheckboxGroup
         id={`${id}-platforms`}

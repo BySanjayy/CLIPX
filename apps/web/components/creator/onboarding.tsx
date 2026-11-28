@@ -23,6 +23,7 @@ import { api, ApiError } from '@/lib/api';
 import { countryName, platformList } from '@/components/marketplace/format';
 import { errorText } from '@/components/marketplace/hooks';
 import { useMe } from '../use-me';
+import { ReferralAutoClaim } from '../referral-claim';
 import { PlatformConnections } from './platform-connections';
 import {
   PreferenceFields,
@@ -466,6 +467,8 @@ export function Onboarding() {
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Onboarding sits outside the app shell, so it claims a stored referral code too (R-3). */}
+      {me.data && <ReferralAutoClaim me={me.data} />}
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold text-fg">Set up your creator profile</h1>
         <p className="text-sm text-fg-secondary">

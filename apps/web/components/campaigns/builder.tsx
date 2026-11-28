@@ -65,6 +65,13 @@ const SAVE_TEXT: Record<SaveState['kind'], string> = {
 
 const AUTOSAVE_DELAY_MS = 800;
 
+/**
+ * R-4 (D-036): the API accepts submit-for-review only from DRAFT, and a REJECTED campaign
+ * returns to DRAFT on its next saved change (builder save, or adding or removing a file: C20).
+ */
+export const REJECTED_SUBMIT_TEXT =
+  'Change the campaign details or files the reviewer asked about; you can submit again after saving a change.';
+
 /** /brand/campaigns/[id]/edit: the eight-step builder with backend autosave (MS §15, D-027). */
 export function CampaignBuilderScreen({ id }: { id: string }) {
   const campaign = useCampaign(id);
@@ -194,6 +201,8 @@ function Builder({
       });
       version.current = res.version;
       qc.setQueryData(['campaign', id], res);
+      // A saved change moves a REJECTED campaign back to DRAFT (C20): reload its status.
+      if (live.status === 'REJECTED') void qc.invalidateQueries({ queryKey: ['campaign', id] });
       void qc.invalidateQueries({ queryKey: ['builder-status', id] });
       void qc.invalidateQueries({ queryKey: ['pricing-estimate', id] });
       void qc.invalidateQueries({ queryKey: ['org-campaigns'] });
@@ -375,13 +384,13 @@ function Builder({
       {editableStatus && !canUpdate && (
         <Alert tone="info">Your role can view this campaign but cannot edit it.</Alert>
       )}
-      {live.status === 'REJECTED' && live.reviewNote && (
+      {live.status === 'REJECTED' && (
         <Alert tone="warning">
-          <p className="font-medium">Reviewer note</p>
-          <p className="mt-1 whitespace-pre-line">{live.reviewNote}</p>
-          <p className="mt-1 text-fg-secondary">
-            Editing moves the campaign back to draft so you can submit it again.
+          <p className="font-medium">Not approved: reviewer note</p>
+          <p className="mt-1 whitespace-pre-line" data-testid="review-note">
+            {live.reviewNote ?? 'The reviewer did not leave a note.'}
           </p>
+          <p className="mt-1 text-fg-secondary">{REJECTED_SUBMIT_TEXT}</p>
         </Alert>
       )}
 
@@ -600,7 +609,9 @@ function ReviewStep({
   const [busy, setBusy] = useState(false);
   const key = useRef(idempotencyKey());
   const incomplete = (steps ?? []).filter((s) => s.step !== 'review' && !s.complete);
-  const isDraft = campaign.status === 'DRAFT' || campaign.status === 'REJECTED';
+  const isDraft = campaign.status === 'DRAFT';
+  // Shown, but not offered, until a saved change moves the campaign back to DRAFT (R-4).
+  const rejected = campaign.status === 'REJECTED';
 
   const submit = async () => {
     setSubmitError(null);
@@ -710,24 +721,33 @@ function ReviewStep({
 
       {submitError && <Alert tone="danger">{submitError}</Alert>}
 
-      {isDraft && !readOnly && (
+      {(isDraft || rejected) && !readOnly && (
         <div className="flex flex-col gap-2">
           <div>
             <Button
               type="button"
               className={TAP}
               loading={busy}
-              disabled={!canSubmit}
+              disabled={!canSubmit || rejected}
+              aria-describedby={
+                rejected ? 'submit-rejected-hint' : !canSubmit ? 'submit-role-hint' : undefined
+              }
               onClick={submit}
             >
               Submit for review
             </Button>
           </div>
-          {!canSubmit && (
-            <p className="text-sm text-fg-secondary">
-              Your role cannot submit campaigns for review. Ask an owner or admin of this
-              organization.
+          {rejected ? (
+            <p id="submit-rejected-hint" className="text-sm text-fg-secondary">
+              {REJECTED_SUBMIT_TEXT}
             </p>
+          ) : (
+            !canSubmit && (
+              <p id="submit-role-hint" className="text-sm text-fg-secondary">
+                Your role cannot submit campaigns for review. Ask an owner or admin of this
+                organization.
+              </p>
+            )
           )}
         </div>
       )}

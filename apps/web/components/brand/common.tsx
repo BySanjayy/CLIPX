@@ -67,6 +67,8 @@ export function useActiveOrg() {
     error: me.error ?? perms.error ?? workspaces.error ?? null,
     can: (p: OrgPermission) => orgPerms.includes(p),
     canPlatform: (p: PlatformPermission) => platform.includes(p),
+    /** Any permission string from GET /me/permissions, including ones newer than the contracts. */
+    hasPlatform: (p: string) => platform.includes(p),
   };
 }
 

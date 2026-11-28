@@ -14,7 +14,8 @@ export const buttonVariants = cva(
         secondary: 'border border-line-control bg-surface text-fg hover:bg-surface-muted',
         dark: 'bg-forest text-white hover:opacity-90',
         ghost: 'text-fg hover:bg-surface-muted',
-        destructive: 'bg-danger-fill text-white hover:opacity-90',
+        // A darker fill on hover: hover:opacity-90 let white text fall to 4.30:1 on light (D-036 R-10).
+        destructive: 'bg-danger-fill text-white hover:bg-danger-fill-hover',
         link: 'text-primary-ink underline-offset-4 hover:underline',
       },
       size: {

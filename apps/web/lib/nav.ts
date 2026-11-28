@@ -20,6 +20,7 @@ import {
   Tags,
   Inbox,
   Briefcase,
+  MailOpen,
 } from 'lucide-react';
 
 /** Build phase the product is in; nav items from later phases show a "Soon" label. */
@@ -32,7 +33,12 @@ export interface NavItem {
   icon: LucideIcon;
   phase: 1 | 2 | 3 | 4;
   group?: string;
+  /** Shown only to holders of one of these platform permissions (UI only; the API decides). */
+  anyOf?: string[];
 }
+
+/** P-1 (D-036): support_agent, risk_reviewer and super_admin read the queue. */
+const SUPPORT_QUEUE = ['admin:support:read', 'admin:support:tickets'];
 
 export const MARKETING_NAV = [
   { href: '/discover', label: 'Discover' },
@@ -50,6 +56,13 @@ export const CREATOR_NAV: NavItem[] = [
     href: '/creator/campaigns',
     label: 'My campaigns',
     icon: Megaphone,
+    phase: 2,
+    group: 'Discover',
+  },
+  {
+    href: '/creator/invitations',
+    label: 'Invitations',
+    icon: MailOpen,
     phase: 2,
     group: 'Discover',
   },
@@ -116,7 +129,14 @@ export const ADMIN_NAV: NavItem[] = [
   },
   { href: '/admin/featured', label: 'Featured', icon: Star, phase: 2, group: 'Marketplace' },
   { href: '/admin/categories', label: 'Categories', icon: Tags, phase: 2, group: 'Marketplace' },
-  { href: '/admin/support', label: 'Support', icon: LifeBuoy, phase: 2, group: 'Operations' },
+  {
+    href: '/admin/support',
+    label: 'Support',
+    icon: LifeBuoy,
+    phase: 2,
+    group: 'Operations',
+    anyOf: SUPPORT_QUEUE,
+  },
   { href: '/admin/users', label: 'Users', icon: Users, phase: 4, group: 'Operations' },
   { href: '/admin/fraud', label: 'Fraud', icon: Shield, phase: 4, group: 'Operations' },
   { href: '/admin/ledger', label: 'Ledger', icon: Receipt, phase: 4, group: 'Operations' },
@@ -164,7 +184,7 @@ export const MOBILE_TABS: Record<'creator' | 'brand' | 'agency' | 'admin', NavIt
   admin: [
     { href: '/admin', label: 'Overview', icon: Shield, phase: 2 },
     { href: '/admin/campaigns', label: 'Review', icon: Megaphone, phase: 2 },
-    { href: '/admin/support', label: 'Support', icon: LifeBuoy, phase: 2 },
+    { href: '/admin/support', label: 'Support', icon: LifeBuoy, phase: 2, anyOf: SUPPORT_QUEUE },
     { href: '/admin/featured', label: 'Featured', icon: Star, phase: 2 },
   ],
 };

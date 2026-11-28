@@ -62,9 +62,10 @@ export async function verifiedUser(email: string, extra: object = {}) {
   });
   if (reg.status() !== 202) throw new Error(`register ${reg.status()}`);
   const token = await outboxToken('email.verification_requested', email);
-  if ((await c.post('/auth/email/verification/confirm', { token })).status() !== 200)
-    throw new Error('verify failed');
-  if ((await c.post('/auth/login', { email, password: PASSWORD })).status() !== 200)
-    throw new Error('login failed');
+  // Statuses are in the messages: a 429 here means the suite used up the per-IP D-019 budget.
+  const verified = await c.post('/auth/email/verification/confirm', { token });
+  if (verified.status() !== 200) throw new Error(`verify failed: ${verified.status()}`);
+  const login = await c.post('/auth/login', { email, password: PASSWORD });
+  if (login.status() !== 200) throw new Error(`login failed: ${login.status()}`);
   return c;
 }

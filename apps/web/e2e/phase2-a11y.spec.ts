@@ -82,6 +82,7 @@ const CREATOR_PAGES = [
   '/creator/discover',
   '/creator/campaigns',
   '/creator/applications',
+  '/creator/invitations',
   '/creator/profile',
   '/creator/settings/preferences',
   '/creator/notifications',
@@ -157,6 +158,8 @@ test('agency and admin screens: 9 widths, WCAG 2.2 AA', async ({ page }) => {
   const adminEmail = uniqueEmail('a11y-admin');
   await verifiedUser(adminEmail);
   await grantRole(adminEmail, 'platform_admin');
+  // The support queue is for support roles, not platform admins (P-1, D-036).
+  await grantRole(adminEmail, 'support_agent');
   await page.context().clearCookies();
   await login(page, adminEmail);
   const adminPages = [
@@ -278,6 +281,8 @@ test.describe
     const adminEmail = uniqueEmail('a11y-admin2');
     await verifiedUser(adminEmail);
     await grantRole(adminEmail, 'platform_admin');
+    // The support queue is for support roles, not platform admins (P-1, D-036).
+    await grantRole(adminEmail, 'support_agent');
     await page.context().clearCookies();
     await login(page, adminEmail);
     const adminDetail = `/admin/campaigns/${campaign.id}`;

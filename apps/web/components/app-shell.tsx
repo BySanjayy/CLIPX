@@ -14,9 +14,11 @@ import {
   CREATOR_NAV,
   CURRENT_BUILD_PHASE,
   MOBILE_TABS,
+  type NavItem,
 } from '@/lib/nav';
 import { NotificationBell } from './engagement-screens';
-import { useMe, useWorkspaces } from './use-me';
+import { ReferralAutoClaim } from './referral-claim';
+import { useMe, usePermissions, useWorkspaces } from './use-me';
 
 type Area = 'creator' | 'brand' | 'agency' | 'admin';
 const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = {
@@ -34,8 +36,12 @@ const DEFAULT_THEME: Record<Area, 'light' | 'dark'> = {
 const NAV = { creator: CREATOR_NAV, brand: BRAND_NAV, agency: AGENCY_NAV, admin: ADMIN_NAV };
 
 export function AppShell({ area, children }: { area: Area; children: React.ReactNode }) {
-  const nav = NAV[area];
   const me = useMe();
+  const perms = usePermissions(!!me.data);
+  // Items limited to some permissions stay hidden until the permissions are known.
+  const allowed = (n: NavItem) =>
+    !n.anyOf || n.anyOf.some((p) => perms.data?.platform.includes(p) ?? false);
+  const nav = NAV[area].filter(allowed);
   const router = useRouter();
   const pathname = usePathname();
   const qc = useQueryClient();
@@ -135,7 +141,7 @@ export function AppShell({ area, children }: { area: Area; children: React.React
     </nav>
   );
   const sidebar = renderNav(false);
-  const tabs = MOBILE_TABS[area];
+  const tabs = MOBILE_TABS[area].filter(allowed);
 
   return (
     <div data-theme={theme} className="min-h-dvh">
@@ -215,6 +221,7 @@ export function AppShell({ area, children }: { area: Area; children: React.React
           </aside>
         )}
         <main id="main" className="min-w-0 flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-6">
+          <ReferralAutoClaim me={me.data} />
           {!me.data.emailVerified && (
             <div
               role="status"

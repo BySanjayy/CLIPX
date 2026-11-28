@@ -26,7 +26,10 @@ export function Badge({
     neutral: 'bg-surface-muted text-fg-secondary',
     success: 'bg-surface-muted text-success',
     warning: 'bg-surface-muted text-warning',
-    danger: 'bg-surface-muted text-danger',
+    // --danger on --surface-muted is 4.41:1 light / 4.21:1 dark (below 4.5:1, D-036 R-10), so the
+    // danger tone sits on --surface (4.83:1 / 4.59:1) with a danger outline; the 1 px border is
+    // taken out of the padding so every tone keeps the same size.
+    danger: 'border border-danger bg-surface px-[9px] py-px text-danger',
     info: 'bg-surface-muted text-info',
     gold: 'bg-surface-muted text-fg',
   };

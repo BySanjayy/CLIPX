@@ -192,6 +192,7 @@ export function ApplicationReview({ campaignId }: { campaignId: string }) {
                   app={a}
                   lists={listsUsable ? (lists.data ?? []) : []}
                   orgId={org.orgId}
+                  ownApplication={!!org.me && a.creator.id === org.me.id}
                   onReload={() => void apps.refetch()}
                 />
               </li>
@@ -220,7 +221,17 @@ export function ApplicationReview({ campaignId }: { campaignId: string }) {
   );
 }
 
+/** P-2 (D-036): a reviewer never decides their own application; the API answers 403. */
+export const isOwnApplicationError = (e: unknown) =>
+  e instanceof ApiError && e.status === 403 && e.details.reason === 'reviewer_is_applicant';
+
+const OWN_APPLICATION_TEXT =
+  'This is your own application. Another reviewer in the organization must accept or decline it.';
+
 function DecisionError({ error, onReload }: { error: unknown; onReload: () => void }) {
+  if (isOwnApplicationError(error)) {
+    return <Alert tone="info">{OWN_APPLICATION_TEXT}</Alert>;
+  }
   if (error instanceof ApiError && JOIN_CHECK_CODES.has(error.code)) {
     return (
       <Alert tone="danger">
@@ -250,11 +261,14 @@ function ApplicationCard({
   app,
   lists,
   orgId,
+  ownApplication,
   onReload,
 }: {
   app: ApplicationDto;
   lists: { id: string; name: string }[];
   orgId: string | null;
+  /** The applicant is the signed-in reviewer: no decision controls (P-2). */
+  ownApplication: boolean;
   onReload: () => void;
 }) {
   const qc = useQueryClient();
@@ -394,7 +408,11 @@ function ApplicationCard({
       {decide.error && <DecisionError error={decide.error} onReload={onReload} />}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
-        {app.status === 'PENDING' ? (
+        {app.status === 'PENDING' && ownApplication ? (
+          <p className="max-w-md text-sm text-fg-secondary" data-testid="own-application-note">
+            {OWN_APPLICATION_TEXT}
+          </p>
+        ) : app.status === 'PENDING' ? (
           <div className="flex flex-wrap gap-2">
             <Button
               className={TAP}

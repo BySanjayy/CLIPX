@@ -78,6 +78,7 @@ test('no dead buttons on public, creator and brand screens (criterion 30)', asyn
     '/creator/discover',
     '/creator/campaigns',
     '/creator/applications',
+    '/creator/invitations',
     '/creator/profile',
     '/creator/settings/preferences',
     '/creator/notifications',

@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Bell } from 'lucide-react';
 import {
   NOTIFICATION_TYPES,
+  REFERRAL_CLAIM_WINDOW_DAYS,
   STAFF_TICKET_STATUSES,
   TICKET_CATEGORIES,
   canTransitionTicket,
@@ -34,6 +35,11 @@ import {
 import { formatIst } from '@clipx/utilities/time-format';
 import { api, ApiError, idempotencyKey } from '@/lib/api';
 import { ReasonField, apiReasonError, reasonError } from './admin/reason';
+import { UUID_RE, useActiveOrg } from './brand/common';
+import { notificationLink } from '@/lib/links';
+import { clearStoredReferral } from './referral-claim';
+import { normaliseReferralCode } from '@/lib/referral-code';
+import { claimErrorText } from '@/lib/referral-errors';
 
 const human = (s: string) =>
   s
@@ -147,40 +153,55 @@ export function NotificationsScreen() {
         />
       )}
       <ul className="flex flex-col gap-2">
-        {list.data?.map((n) => (
-          <li key={n.id}>
-            <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 font-medium text-fg">
-                  {!n.readAt && (
-                    <>
-                      <span className="size-2 rounded-full bg-primary" aria-hidden />
-                      <span className="sr-only">Unread: </span>
-                    </>
+        {list.data?.map((n) => {
+          const link = notificationLink(n);
+          return (
+            <li key={n.id}>
+              <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-2 font-medium text-fg">
+                    {!n.readAt && (
+                      <>
+                        <span className="size-2 rounded-full bg-primary" aria-hidden />
+                        <span className="sr-only">Unread: </span>
+                      </>
+                    )}
+                    {n.title}
+                  </p>
+                  <p className="mt-1 text-sm text-fg-secondary">{n.body}</p>
+                  <p className="mt-1 text-xs text-fg-muted">{when(n.createdAt)}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {link && (
+                    <Link
+                      href={link.href}
+                      onClick={() => {
+                        if (!n.readAt) read.mutate(n.id);
+                      }}
+                      className="inline-flex min-h-11 items-center rounded-control px-3 text-sm font-semibold text-primary-ink underline-offset-4 hover:underline"
+                    >
+                      {link.label}
+                      <span className="sr-only">: {n.title}</span>
+                    </Link>
                   )}
-                  {n.title}
-                </p>
-                <p className="mt-1 text-sm text-fg-secondary">{n.body}</p>
-                <p className="mt-1 text-xs text-fg-muted">{when(n.createdAt)}</p>
-              </div>
-              <div className="flex gap-2">
-                {!n.readAt && (
-                  <Button variant="ghost" size="sm" onClick={() => read.mutate(n.id)}>
-                    Mark read
+                  {!n.readAt && (
+                    <Button variant="ghost" size="sm" onClick={() => read.mutate(n.id)}>
+                      Mark read
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => remove.mutate(n.id)}
+                    aria-label={`Delete notification: ${n.title}`}
+                  >
+                    Delete
                   </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => remove.mutate(n.id)}
-                  aria-label={`Delete notification: ${n.title}`}
-                >
-                  Delete
-                </Button>
-              </div>
-            </Card>
-          </li>
-        ))}
+                </div>
+              </Card>
+            </li>
+          );
+        })}
       </ul>
       <Card className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold text-fg">Preferences</h2>
@@ -516,7 +537,11 @@ export function ReferralsScreen() {
       {r.data && (
         <Card className="flex flex-col gap-4">
           <p className="text-sm text-fg-secondary">
-            Share your link. People who sign up with it are attributed to you.
+            Share your link. A sign-up is attributed to you when the person creates an account with
+            it, then verifies their email and logs in on the same browser within{' '}
+            {REFERRAL_CLAIM_WINDOW_DAYS} days. A creator who signed up without the link can enter
+            your code on their own Referrals page within {REFERRAL_CLAIM_WINDOW_DAYS} days of
+            creating their account.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input readOnly value={r.data.shareLink} aria-label="Your referral link" />
@@ -548,13 +573,106 @@ export function ReferralsScreen() {
           </Alert>
         </Card>
       )}
+      <ReferralClaimCard />
     </div>
   );
 }
 
+/** "Have a referral code?": manual POST /referrals/claim (R-3); shows the API's refusal. */
+function ReferralClaimCard() {
+  const [code, setCode] = useState('');
+  const [fieldError, setFieldError] = useState<string | undefined>();
+  const [done, setDone] = useState<string | null>(null);
+  const claim = useMutation({
+    mutationFn: (c: string) =>
+      api<{ code: string; replayed: boolean }>('/referrals/claim', {
+        method: 'POST',
+        body: { code: c },
+      }),
+    onSuccess: (res) => {
+      clearStoredReferral();
+      setCode('');
+      setDone(
+        res.replayed
+          ? `Referral code ${res.code} was already recorded for your account.`
+          : `Referral code ${res.code} applied.`,
+      );
+    },
+    onError: (e) => setFieldError(claimErrorText(e)),
+  });
+  return (
+    <Card className="flex flex-col gap-3">
+      <h2 className="text-lg font-semibold text-fg">Have a referral code?</h2>
+      <p className="text-sm text-fg-secondary">
+        If someone referred you, enter their code within {REFERRAL_CLAIM_WINDOW_DAYS} days of
+        creating your account. Each account can be referred once, and your email must be verified.
+      </p>
+      {done && <Alert tone="success">{done}</Alert>}
+      <form
+        noValidate
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setDone(null);
+          const valid = normaliseReferralCode(code);
+          if (!valid) {
+            setFieldError('Enter a referral code of 6 to 20 letters or numbers.');
+            return;
+          }
+          setFieldError(undefined);
+          claim.mutate(valid);
+        }}
+      >
+        <Field id="referral-claim-code" label="Referral code" error={fieldError}>
+          {(p) => (
+            <Input
+              {...p}
+              className="h-11 font-mono uppercase"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={20}
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value);
+                setFieldError(undefined);
+              }}
+            />
+          )}
+        </Field>
+        <Button
+          type="submit"
+          variant="secondary"
+          className="min-h-11 self-start"
+          loading={claim.isPending}
+        >
+          Apply code
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+/**
+ * Staff ticket view. P-1 (D-036): `requester.email` is masked by the API for support staff
+ * (for example "a***@example.com", with `emailMasked: true`) and is shown exactly as given.
+ */
+interface StaffPerson {
+  id: string;
+  displayName: string | null;
+  email?: string | null;
+  emailMasked?: boolean;
+}
+interface AdminTicketRow extends TicketDto {
+  requester?: StaffPerson | null;
+}
 interface AdminTicket extends TicketDetailDto {
+  requester?: StaffPerson | null;
   messages: (TicketDetailDto['messages'][number] & { isInternal?: boolean })[];
 }
+
+/** P-1 (D-036): reading the queue and working tickets are separate platform permissions. */
+const SUPPORT_READ = 'admin:support:read';
+const SUPPORT_WORK = 'admin:support:tickets';
 
 /** Staff status changes need a reason (MS §38, D-035); replies and notes do not. */
 interface StaffAction {
@@ -569,19 +687,72 @@ const actionText = (a: StaffAction) => ({
   done: `Ticket marked ${human(a.status).toLowerCase()}.`,
 });
 
+function NoSupportAccess() {
+  return (
+    <div className="flex max-w-2xl flex-col gap-4">
+      <h1 className="text-2xl font-bold tracking-tight text-fg">Support queue</h1>
+      <Alert tone="danger">
+        You do not have access to the support queue. It is open to support agents, risk reviewers
+        and super admins.
+      </Alert>
+    </div>
+  );
+}
+
+function Requester({ person }: { person: StaffPerson | null | undefined }) {
+  if (!person) return <p className="text-sm text-fg-secondary">Requester: not available</p>;
+  return (
+    <p className="text-sm break-words text-fg-secondary" data-testid="ticket-requester">
+      Requester: <span className="font-medium text-fg">{person.displayName ?? 'Unnamed user'}</span>
+      {person.email && (
+        <>
+          {' · '}
+          <span className="font-mono" data-testid="ticket-requester-email">
+            {person.email}
+          </span>
+          {person.emailMasked && <span> (email partly hidden)</span>}
+        </>
+      )}
+    </p>
+  );
+}
+
 export function AdminSupportScreen() {
+  const org = useActiveOrg();
+  if (org.loading) {
+    return (
+      <div aria-busy="true">
+        <span className="sr-only">Loading the support queue…</span>
+        <Skeleton className="h-48" />
+      </div>
+    );
+  }
+  const canWork = org.hasPlatform(SUPPORT_WORK);
+  const canRead = org.hasPlatform(SUPPORT_READ) || canWork;
+  if (!canRead) return <NoSupportAccess />;
+  return <SupportQueue canWork={canWork} />;
+}
+
+function SupportQueue({ canWork }: { canWork: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const params = useSearchParams();
   const [status, setStatus] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  // ?ticket=<id> opens one ticket directly (the queue lists the oldest 50 only).
+  const [selected, setSelected] = useState<string | null>(() => {
+    const t = params.get('ticket');
+    return t && UUID_RE.test(t) ? t : null;
+  });
   const queue = useQuery({
     queryKey: ['admin-tickets', status],
     queryFn: () =>
-      api<TicketDto[]>(`/admin/support/tickets?limit=50${status ? `&status=${status}` : ''}`),
+      api<AdminTicketRow[]>(
+        `/admin/support/tickets?limit=50${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+      ),
   });
   const detail = useQuery({
     queryKey: ['admin-ticket', selected],
-    queryFn: () => api<AdminTicket>(`/admin/support/tickets/${selected}`),
+    queryFn: () => api<AdminTicket>(`/admin/support/tickets/${encodeURIComponent(selected!)}`),
     enabled: !!selected,
   });
   const [body, setBody] = useState('');
@@ -650,14 +821,23 @@ export function AdminSupportScreen() {
     queue.error instanceof ApiError &&
     (queue.error.status === 403 || queue.error.status === 401)
   ) {
-    return <Alert tone="danger">You do not have access to the support queue.</Alert>;
+    return <NoSupportAccess />;
   }
+  const closed = detail.data?.status === 'CLOSED';
   return (
     <div className="grid gap-6 lg:grid-cols-[22rem_1fr]">
       <section aria-labelledby="queue-title" className="flex flex-col gap-3">
         <h1 id="queue-title" className="text-2xl font-bold tracking-tight text-fg">
           Support queue
         </h1>
+        {!canWork && (
+          <Alert tone="info">
+            <span data-testid="support-read-only">
+              Read only: your role can read tickets but cannot reply, add notes or change their
+              status. Support agents handle tickets.
+            </span>
+          </Alert>
+        )}
         <Field id="q-status" label="Status">
           {(p) => (
             <Select {...p} value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -670,6 +850,18 @@ export function AdminSupportScreen() {
             </Select>
           )}
         </Field>
+        {queue.isLoading && (
+          <div aria-busy="true">
+            <span className="sr-only">Loading the support queue…</span>
+            <Skeleton className="h-32" />
+          </div>
+        )}
+        {queue.error && (
+          <RetryAlert
+            message="Could not load the support queue."
+            onRetry={() => void queue.refetch()}
+          />
+        )}
         {queue.data?.length === 0 && <EmptyState title="Queue is empty" />}
         <ul className="flex flex-col gap-2">
           {queue.data?.map((t) => (
@@ -691,28 +883,39 @@ export function AdminSupportScreen() {
       </section>
       <section aria-label="Ticket detail">
         {!selected && <EmptyState title="Select a ticket" />}
+        {selected && detail.isLoading && (
+          <div aria-busy="true">
+            <span className="sr-only">Loading the ticket…</span>
+            <Skeleton className="h-48" />
+          </div>
+        )}
+        {selected && detail.error && (
+          <RetryAlert message="Could not load this ticket." onRetry={() => void detail.refetch()} />
+        )}
         {detail.data && (
           <div className="flex flex-col gap-3">
             <h2 className="text-xl font-semibold text-fg">{detail.data.subject}</h2>
             <p className="text-sm text-fg-secondary">Status: {human(detail.data.status)}</p>
-            {nextStatuses.length > 0 ? (
-              <div role="group" aria-label="Change status" className="flex flex-wrap gap-2">
-                {nextStatuses.map((s) => (
-                  <Button
-                    key={s}
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => openAction({ status: s })}
-                  >
-                    Mark {human(s).toLowerCase()}
-                  </Button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-fg-secondary">
-                A closed ticket cannot change status. The requester can open a new request.
-              </p>
-            )}
+            <Requester person={detail.data.requester} />
+            {canWork &&
+              (nextStatuses.length > 0 ? (
+                <div role="group" aria-label="Change status" className="flex flex-wrap gap-2">
+                  {nextStatuses.map((s) => (
+                    <Button
+                      key={s}
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openAction({ status: s })}
+                    >
+                      Mark {human(s).toLowerCase()}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-fg-secondary">
+                  A closed ticket cannot change status. The requester can open a new request.
+                </p>
+              ))}
             <ol className="flex flex-col gap-2" aria-label="Conversation">
               {detail.data.messages.map((m) => (
                 <li key={m.id}>
@@ -727,57 +930,61 @@ export function AdminSupportScreen() {
                 </li>
               ))}
             </ol>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send.mutate();
-              }}
-            >
-              <Field id="staff-msg" label={internal ? 'Internal note' : 'Reply to requester'}>
-                {(p) => (
-                  <Textarea
-                    {...p}
-                    required
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                  />
-                )}
-              </Field>
-              <label className="flex items-center gap-2 text-sm text-fg">
-                <Switch checked={internal} onCheckedChange={setInternal} label="Internal note" />{' '}
-                Internal note
-              </label>
-              <Button type="submit" className="self-start" loading={send.isPending}>
-                {internal ? 'Add note' : 'Send reply'}
-              </Button>
-            </form>
+            {canWork && !closed && (
+              <form
+                className="flex flex-col gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  send.mutate();
+                }}
+              >
+                <Field id="staff-msg" label={internal ? 'Internal note' : 'Reply to requester'}>
+                  {(p) => (
+                    <Textarea
+                      {...p}
+                      required
+                      value={body}
+                      onChange={(e) => setBody(e.target.value)}
+                    />
+                  )}
+                </Field>
+                <label className="flex items-center gap-2 text-sm text-fg">
+                  <Switch checked={internal} onCheckedChange={setInternal} label="Internal note" />{' '}
+                  Internal note
+                </label>
+                <Button type="submit" className="self-start" loading={send.isPending}>
+                  {internal ? 'Add note' : 'Send reply'}
+                </Button>
+              </form>
+            )}
           </div>
         )}
       </section>
-      <Dialog
-        open={!!action}
-        onClose={() => setAction(null)}
-        title={actionCopy?.title ?? ''}
-        description={actionCopy?.description}
-        footer={
-          <>
-            <Button variant="secondary" className="min-h-11" onClick={() => setAction(null)}>
-              Cancel
-            </Button>
-            <Button className="min-h-11" loading={act.isPending} onClick={confirmAction}>
-              {actionCopy?.confirm ?? 'Confirm'}
-            </Button>
-          </>
-        }
-      >
-        <ReasonField
-          id="ticket-action-reason"
-          value={reason}
-          onChange={setReason}
-          error={reasonErr}
-        />
-      </Dialog>
+      {canWork && (
+        <Dialog
+          open={!!action}
+          onClose={() => setAction(null)}
+          title={actionCopy?.title ?? ''}
+          description={actionCopy?.description}
+          footer={
+            <>
+              <Button variant="secondary" className="min-h-11" onClick={() => setAction(null)}>
+                Cancel
+              </Button>
+              <Button className="min-h-11" loading={act.isPending} onClick={confirmAction}>
+                {actionCopy?.confirm ?? 'Confirm'}
+              </Button>
+            </>
+          }
+        >
+          <ReasonField
+            id="ticket-action-reason"
+            value={reason}
+            onChange={setReason}
+            error={reasonErr}
+          />
+        </Dialog>
+      )}
     </div>
   );
 }

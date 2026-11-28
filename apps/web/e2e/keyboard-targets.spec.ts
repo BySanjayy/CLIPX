@@ -209,9 +209,11 @@ test.describe.serial('keyboard-only flows and 44 px targets (criterion 29)', () 
     const admin = await verifiedUser(adminEmail);
     const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
     await db.connect();
+    // Campaign review and featured need platform_admin; the support queue needs a support
+    // role (P-1, D-036: platform admins hold neither support permission).
     await db.query(
       `INSERT INTO user_roles (id, user_id, role_id) SELECT gen_random_uuid(), u.id, r.id
-       FROM users u, roles r WHERE u.email = $1 AND r.key = 'platform_admin'`,
+       FROM users u, roles r WHERE u.email = $1 AND r.key IN ('platform_admin', 'support_agent')`,
       [adminEmail],
     );
     await db.end();
@@ -231,6 +233,7 @@ test.describe.serial('keyboard-only flows and 44 px targets (criterion 29)', () 
           `/creator/campaigns/${open.id}`,
           `/creator/campaigns/${appOnly.id}`,
           '/creator/applications',
+          '/creator/invitations',
           '/creator/notifications',
           '/creator/support',
           '/creator/referrals',

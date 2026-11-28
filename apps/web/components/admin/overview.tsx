@@ -5,14 +5,18 @@ import type { PlatformPermission } from '@clipx/contracts';
 import { Alert, Skeleton } from '@clipx/ui';
 import { PageHeader, useActiveOrg } from '../brand/common';
 
-type Can = (p: PlatformPermission) => boolean;
+type Can = (p: string) => boolean;
+
+/** P-1 (D-036): reading the support queue and working tickets are separate permissions. */
+export const SUPPORT_READ = 'admin:support:read';
+export const SUPPORT_WORK: PlatformPermission = 'admin:support:tickets';
 
 /** A queue is listed when the staff member holds any of its permissions (D-035). */
 const QUEUES: {
   href: string;
   title: string;
   text: (can: Can) => string;
-  anyOf: PlatformPermission[];
+  anyOf: string[];
 }[] = [
   {
     href: '/admin/campaigns',
@@ -26,8 +30,11 @@ const QUEUES: {
   {
     href: '/admin/support',
     title: 'Support',
-    text: () => 'Answer, escalate and resolve support requests.',
-    anyOf: ['admin:support:tickets'],
+    text: (can) =>
+      can(SUPPORT_WORK)
+        ? 'Answer, escalate and resolve support requests.'
+        : 'Read support requests and their history (read only).',
+    anyOf: [SUPPORT_READ, SUPPORT_WORK],
   },
   {
     href: '/admin/featured',
@@ -54,7 +61,7 @@ export function AdminOverview() {
         <Alert tone="danger">You are not authorised to use the admin console.</Alert>
       </div>
     );
-  const available = QUEUES.filter((q) => q.anyOf.some((p) => org.canPlatform(p)));
+  const available = QUEUES.filter((q) => q.anyOf.some((p) => org.hasPlatform(p)));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -74,7 +81,7 @@ export function AdminOverview() {
                 className="flex h-full min-h-11 flex-col gap-1 rounded-card border border-line bg-surface p-5 hover:bg-surface-muted"
               >
                 <span className="text-lg font-semibold text-fg">{q.title}</span>
-                <span className="text-sm text-fg-secondary">{q.text(org.canPlatform)}</span>
+                <span className="text-sm text-fg-secondary">{q.text(org.hasPlatform)}</span>
               </Link>
             </li>
           ))}
