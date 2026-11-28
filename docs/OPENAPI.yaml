@@ -1634,12 +1634,19 @@ paths:
           included) with the full record (viewer.access = organization, viewer.permissions set);
         * platform reviewers (admin:campaigns:review) see any non-draft campaign with the full record
           (viewer.access = reviewer);
+        * platform staff with admin:campaigns:suspend but not admin:campaigns:review (risk_reviewer, D-035)
+          get the same reviewer view only for campaigns in SUSPENSION_VISIBLE_STATUSES (PENDING_REVIEW,
+          APPROVED, FUNDING_REQUIRED, SCHEDULED, ACTIVE, PAUSED, SUBMISSIONS_CLOSED, SETTLING, SUSPENDED);
+          otherwise the rules below apply to them;
         * everyone else gets the public subset (viewer.access = public) of a PUBLIC or APPLICATION_ONLY campaign
           in ACTIVE, PAUSED or SUBMISSIONS_CLOSED, or of any campaign they are an ACTIVE creator member of;
           PRIVATE campaigns only for ACTIVE creator members and creators with a pending, unexpired ASSIGNED
           invitation (resolvable states only).
         Anything else is 404 NOT_FOUND, never 403 (no existence leak). Builder status is included for
-        organization viewers and reviewers only.
+        organization viewers and reviewers only. Organization viewers without analytics:read (brand_moderator,
+        brand_member) get budget.restricted = true with budget.requestedRewardBudgetMinor and budget.funding
+        null, unless the campaign is publicly visible (not PRIVATE and in ACTIVE, PAUSED or SUBMISSIONS_CLOSED),
+        where guests already see the same figures (D-035, see CampaignDetailBudget).
       tags: [Campaigns]
       security: [{}, {cookieAuth: []}, {bearerAuth: []}]
       x-clipx-phase: 2
@@ -2089,7 +2096,9 @@ paths:
       description: |
         The active rule version (frozen at publish, BR-208), or data null before the first publish. Visible to
         everyone who can see the campaign (same rules as GET /campaigns/{id}, guests included).
-        createdById is included only for viewers with organization access.
+        createdById is included only for viewers with organization access. For organization viewers without
+        analytics:read on a campaign that is not publicly visible (same rule as Campaign.budget.restricted,
+        D-035), snapshot.budget is replaced by {currency, requestedRewardBudgetMinor: null, restricted: true}.
       tags: [Campaigns]
       security: [{}, {cookieAuth: []}, {bearerAuth: []}]
       x-clipx-phase: 2
@@ -2119,7 +2128,9 @@ paths:
       summary: Campaign rule versions
       description: |
         Every frozen rule version, newest first, at most 200, no pagination; includes createdById. Requires
-        campaign:read.
+        campaign:read. Callers without analytics:read (brand_moderator, brand_member) on a campaign that is
+        not publicly visible (PRIVATE, or not in ACTIVE, PAUSED or SUBMISSIONS_CLOSED) get every
+        snapshot.budget as {currency, requestedRewardBudgetMinor: null, restricted: true} (D-035).
       tags: [Campaigns]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -2285,11 +2296,13 @@ paths:
       summary: Campaign budget
       description: |
         Requested budget and funding status (D-022). Committed, rewarded and remaining amounts need Phase 3
-        tracking and are null with availability available_with_tracking_phase_3. Requires campaign:read.
+        tracking and are null with availability available_with_tracking_phase_3. Requires analytics:read
+        (brand_owner, brand_admin, brand_analyst, agency_owner, agency_manager, and delegated agency
+        owners/managers; D-035): brand_moderator and brand_member get 403 PERMISSION_DENIED.
       tags: [Campaigns]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       responses:
         "200":
           description: Budget.
@@ -2303,7 +2316,7 @@ paths:
                       data: {$ref: "#/components/schemas/CampaignBudget"}
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (id is not a UUID).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED or PERMISSION_DENIED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED or PERMISSION_DENIED (no analytics:read)."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown or deleted campaign, or no access to its organization.}
   /campaigns/{id}/pricing-estimate:
     parameters:
@@ -2314,11 +2327,13 @@ paths:
       description: |
         Echoes the reward model, rules and requested budget. Platform fee, taxes, processing charges and total
         payable are always {status: unconfigured, amountMinor: null}: these values are not configured and never
-        invented (D-028). This is not a quote. Requires campaign:read.
+        invented (D-028). This is not a quote. Requires analytics:read (brand_owner, brand_admin,
+        brand_analyst, agency_owner, agency_manager, and delegated agency owners/managers; D-035):
+        brand_moderator and brand_member get 403 PERMISSION_DENIED.
       tags: [Campaigns]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       responses:
         "200":
           description: Estimate placeholder.
@@ -2332,7 +2347,7 @@ paths:
                       data: {$ref: "#/components/schemas/CampaignPricingEstimate"}
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (id is not a UUID).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED or PERMISSION_DENIED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED or PERMISSION_DENIED (no analytics:read)."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown or deleted campaign, or no access to its organization.}
   /campaigns/{id}/budget-history:
     parameters:
@@ -2340,11 +2355,11 @@ paths:
     get:
       operationId: campaignsBudgetHistory
       summary: Campaign budget history (Phase 3)
-      description: Gated. After the campaign:read check the route always answers 403 FEATURE_DISABLED with details {"phase":"Phase 3"}.
+      description: Gated. After the analytics:read check (D-035; brand_moderator and brand_member get 403 PERMISSION_DENIED) the route always answers 403 FEATURE_DISABLED with details {"phase":"Phase 3"}.
       tags: [Campaigns]
       x-clipx-phase: 3
       x-clipx-status: planned
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       responses:
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (id is not a UUID).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
@@ -2356,11 +2371,11 @@ paths:
     get:
       operationId: campaignsAnalytics
       summary: Campaign analytics (Phase 3)
-      description: Gated. After the campaign:read check the route always answers 403 FEATURE_DISABLED with details {"phase":"Phase 3"}.
+      description: Gated. After the analytics:read check (D-035; brand_moderator and brand_member get 403 PERMISSION_DENIED) the route always answers 403 FEATURE_DISABLED with details {"phase":"Phase 3"}.
       tags: [Campaigns]
       x-clipx-phase: 3
       x-clipx-status: planned
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       responses:
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (id is not a UUID).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
@@ -2490,11 +2505,13 @@ paths:
         to direct members with org:update (brand_owner, brand_admin of the owning organization; not agencies);
         everyone else gets null. Platform staff who are not members of the organization appear as "Platform
         team" without an id. Never includes IP addresses or user agents. Cursor pagination; unknown query
-        parameters return 400. Requires campaign:read.
+        parameters return 400. Requires analytics:read (brand_owner, brand_admin, brand_analyst,
+        agency_owner, agency_manager, and delegated agency owners/managers; D-035): brand_moderator and
+        brand_member get 403 PERMISSION_DENIED.
       tags: [Campaigns]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/CampaignCursor"
@@ -2513,7 +2530,7 @@ paths:
                         items: {$ref: "#/components/schemas/CampaignActivityEntry"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, limit outside 1-100, cursor not a UUID or unknown query parameter."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED or PERMISSION_DENIED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED or PERMISSION_DENIED (no analytics:read)."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown or deleted campaign, or no access to its organization.}
   /campaigns/{id}/export:
     parameters:
@@ -2526,11 +2543,12 @@ paths:
         line endings, header row member_id, creator_id, display_name, handle, status, joined_via, joined_at,
         left_at, accepted_rule_version. Cells starting with =, +, -, @, tab or carriage return are prefixed with
         an apostrophe (CSV injection). Every export is audited (campaign.creators_exported, row count). Requires
-        campaign:read.
+        analytics:read (brand_owner, brand_admin, brand_analyst, agency_owner, agency_manager, and delegated
+        agency owners/managers; D-035): brand_moderator and brand_member get 403 PERMISSION_DENIED.
       tags: [Campaigns]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       responses:
         "200":
           description: CSV file.
@@ -2543,7 +2561,7 @@ paths:
               example: "member_id,creator_id,display_name,handle,status,joined_via,joined_at,left_at,accepted_rule_version\r\n"
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (id is not a UUID).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED or PERMISSION_DENIED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED or PERMISSION_DENIED (no analytics:read)."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown or deleted campaign, or no access to its organization.}
   /campaigns/{id}/sandbox-funding:
     parameters:
@@ -2603,12 +2621,17 @@ paths:
       description: |
         Campaigns in one status (default PENDING_REVIEW; DRAFT is refused with 400, drafts are private to the
         organization), oldest submission first (submittedForReviewAt, id). Requires admin:campaigns:review
-        (platform_admin, super_admin). Not gated by ADMIN_APPROVALS_ENABLED and no recent re-authentication.
-        Cursor pagination; unknown query parameters return 400.
+        (platform_admin, super_admin) or admin:campaigns:suspend (risk_reviewer, platform_admin, super_admin;
+        D-035); signed-in callers with neither get 403 PERMISSION_DENIED before the query is validated. A
+        caller with admin:campaigns:suspend but not admin:campaigns:review may only ask for a status in
+        SUSPENSION_VISIBLE_STATUSES (PENDING_REVIEW, APPROVED, FUNDING_REQUIRED, SCHEDULED, ACTIVE, PAUSED,
+        SUBMISSIONS_CLOSED, SETTLING, SUSPENDED); any other status returns 403 PERMISSION_DENIED with
+        details.allowedStatuses listing them. Not gated by ADMIN_APPROVALS_ENABLED and no recent
+        re-authentication. Cursor pagination; unknown query parameters return 400.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:campaigns:review"
+      x-clipx-permission: "admin:campaigns:review, or admin:campaigns:suspend"
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/CampaignCursor"
@@ -2636,7 +2659,7 @@ paths:
                         items: {$ref: "#/components/schemas/AdminCampaignQueueItem"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: limit outside 1-100, cursor not a UUID, unknown status or DRAFT, unknown query parameter."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED or PERMISSION_DENIED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED, or PERMISSION_DENIED (neither admin:campaigns:review nor admin:campaigns:suspend; or suspend-only and a status outside SUSPENSION_VISIBLE_STATUSES, details.allowedStatuses)."}
   /admin/campaigns/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/IdPath"
@@ -2644,7 +2667,7 @@ paths:
       operationId: adminCampaignsApprove
       summary: Approve a campaign
       description: |
-        C2/C4: PENDING_REVIEW -> APPROVED (reviewedAt set, reviewNote = the optional reason). When the funding
+        C2/C4: PENDING_REVIEW -> APPROVED (reviewedAt set, reviewNote = the reason). When the funding
         gate does not report simulated funding covering the requested budget (always in production), the
         campaign moves on to FUNDING_REQUIRED in the same transaction (a system transition, so version
         increases by 2). The organization's brand_owner, brand_admin and agency_owner members get a
@@ -2652,10 +2675,12 @@ paths:
         FEATURE_DISABLED, before authentication); admin:campaigns:review (401 AUTH_REQUIRED / 403
         PERMISSION_DENIED); password re-entry within REAUTH_WINDOW_SECONDS (default 600 s) via POST
         /auth/reauthenticate (403 REAUTHENTICATION_REQUIRED). Unknown, deleted and DRAFT campaigns return 404.
-        A reviewer who belongs to the organization (any role, or through an agency) is refused with 403
+        Then the body (AdminCampaignDecisionRequest): a reason is required for every admin decision (MS §38,
+        D-035); missing or blank returns 400 VALIDATION_FAILED with details.fields.reason, and nothing is
+        written. A reviewer who belongs to the organization (any role, or through an agency) is refused with 403
         PERMISSION_DENIED (details.reason = reviewer_is_org_member). Stale expectedVersion: 409
         CAMPAIGN_VERSION_CONFLICT; other states: 409 INVALID_CAMPAIGN_TRANSITION. Optional Idempotency-Key.
-        Audited (campaign.approved, actor type admin).
+        Audited (campaign.approved, actor type admin; the trimmed reason in metadata.reason).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -2667,10 +2692,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/CampaignTransitionRequest"}
+            schema: {$ref: "#/components/schemas/AdminCampaignDecisionRequest"}
       responses:
         "200": {$ref: "#/components/responses/CampaignReviewResult"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body or malformed Idempotency-Key."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body (unknown keys, expectedVersion), missing or blank reason (details.fields.reason), malformed Idempotency-Key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED (ADMIN_APPROVALS_ENABLED off), CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED (no admin:campaigns:review, or conflict of interest) or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown, deleted or DRAFT campaign.}
@@ -2684,8 +2709,8 @@ paths:
       description: |
         C3: PENDING_REVIEW -> REJECTED. A non-blank reason is required (400 VALIDATION_FAILED,
         details.fields.reason) and stored as reviewNote; the brand can edit and resubmit (a PATCH returns the
-        campaign to DRAFT). Same guards, conflict-of-interest rule, errors, notification and idempotency as
-        approve. Audited (campaign.rejected).
+        campaign to DRAFT). Requires admin:campaigns:review. Same guards, conflict-of-interest rule, errors,
+        notification and idempotency as approve. Audited (campaign.rejected; the reason in metadata.reason).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -2697,12 +2722,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/CampaignTransitionRequest"}
+            schema: {$ref: "#/components/schemas/AdminCampaignDecisionRequest"}
       responses:
         "200": {$ref: "#/components/responses/CampaignReviewResult"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body, missing or blank reason, malformed Idempotency-Key."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body, missing or blank reason (details.fields.reason), malformed Idempotency-Key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED or REAUTHENTICATION_REQUIRED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED (no admin:campaigns:review, or conflict of interest) or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown, deleted or DRAFT campaign.}
         "409": {$ref: "#/components/responses/Conflict", description: "CAMPAIGN_VERSION_CONFLICT, INVALID_CAMPAIGN_TRANSITION or IDEMPOTENCY_CONFLICT."}
   /admin/campaigns/{id}/suspend:
@@ -2714,12 +2739,15 @@ paths:
       description: |
         PENDING_REVIEW, APPROVED, FUNDING_REQUIRED, SCHEDULED, ACTIVE, PAUSED, SUBMISSIONS_CLOSED or SETTLING ->
         SUSPENDED; the previous state is kept in statusBeforeSuspension for reinstate. A non-blank reason is
-        required (400 VALIDATION_FAILED, details.fields.reason). Same guards, conflict-of-interest rule, errors,
-        notification and idempotency as approve. Audited (campaign.suspended).
+        required (400 VALIDATION_FAILED, details.fields.reason). Requires admin:campaigns:suspend
+        (risk_reviewer, platform_admin, super_admin; D-035), not admin:campaigns:review: a risk_reviewer may
+        suspend but not approve, reject or reinstate. Otherwise the same guards (ADMIN_APPROVALS_ENABLED, recent
+        re-authentication), conflict-of-interest rule, errors, notification and idempotency as approve. Audited
+        (campaign.suspended; the reason in metadata.reason).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:campaigns:review"
+      x-clipx-permission: "admin:campaigns:suspend"
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
         - $ref: "#/components/parameters/IdempotencyKeyOptional"
@@ -2727,12 +2755,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/CampaignTransitionRequest"}
+            schema: {$ref: "#/components/schemas/AdminCampaignDecisionRequest"}
       responses:
         "200": {$ref: "#/components/responses/CampaignReviewResult"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body, missing or blank reason, malformed Idempotency-Key."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body, missing or blank reason (details.fields.reason), malformed Idempotency-Key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED or REAUTHENTICATION_REQUIRED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED (no admin:campaigns:suspend, or conflict of interest) or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown, deleted or DRAFT campaign.}
         "409": {$ref: "#/components/responses/Conflict", description: "CAMPAIGN_VERSION_CONFLICT, INVALID_CAMPAIGN_TRANSITION or IDEMPOTENCY_CONFLICT."}
   /admin/campaigns/{id}/reinstate:
@@ -2743,8 +2771,10 @@ paths:
       summary: Reinstate a suspended campaign
       description: |
         C18: SUSPENDED -> the state stored in statusBeforeSuspension (which is then cleared). Not SUSPENDED, or
-        no stored state: 409 INVALID_CAMPAIGN_TRANSITION. The reason is optional. Same guards,
-        conflict-of-interest rule, notification and idempotency as approve. Audited (campaign.reinstated).
+        no stored state: 409 INVALID_CAMPAIGN_TRANSITION. A non-blank reason is required (400
+        VALIDATION_FAILED, details.fields.reason). Requires admin:campaigns:review (a suspend-only
+        risk_reviewer cannot reinstate). Same guards, conflict-of-interest rule, notification and idempotency
+        as approve. Audited (campaign.reinstated; the reason in metadata.reason).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -2756,12 +2786,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/CampaignTransitionRequest"}
+            schema: {$ref: "#/components/schemas/AdminCampaignDecisionRequest"}
       responses:
         "200": {$ref: "#/components/responses/CampaignReviewResult"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body or malformed Idempotency-Key."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: malformed id, invalid body, missing or blank reason (details.fields.reason), malformed Idempotency-Key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED or REAUTHENTICATION_REQUIRED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "FEATURE_DISABLED, CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED (no admin:campaigns:review, or conflict of interest) or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: Unknown, deleted or DRAFT campaign.}
         "409": {$ref: "#/components/responses/Conflict", description: "CAMPAIGN_VERSION_CONFLICT, INVALID_CAMPAIGN_TRANSITION or IDEMPOTENCY_CONFLICT."}
 
@@ -2861,7 +2891,8 @@ paths:
         Any signed-in user (creator or not) who can see the campaign; otherwise 404 NOT_FOUND. Visibility
         (D-031, shared with GET /campaigns/{id}, join, apply and bookmark): members of the owning
         organization and delegated agencies see any state; platform reviewers (admin:campaigns:review) any
-        state except DRAFT; ACTIVE creator members see their campaign in any state; everyone else sees
+        state except DRAFT, suspend-only staff (admin:campaigns:suspend, D-035) the SUSPENSION_VISIBLE_STATUSES;
+        ACTIVE creator members see their campaign in any state; everyone else sees
         PUBLIC or APPLICATION_ONLY campaigns in ACTIVE, PAUSED or SUBMISSIONS_CLOSED, and PRIVATE campaigns in
         those states only with a pending, unexpired ASSIGNED invitation. Deleted campaigns are never visible.
         joinStatus and joinBlocker are computed with the same MS §17 checks as a join (a non-creator gets
@@ -3621,7 +3652,9 @@ paths:
         affiliated with the campaign's organization (any membership, or membership of an agency with an
         active or pending relationship to it) gets 403 PERMISSION_DENIED. endsAt must be in the future and
         after startsAt (400, details.fields.endsAt). One non-removed placement per campaign (409 CONFLICT).
-        Audited. Not idempotency-keyed.
+        A reason is required (MS §38, D-035; missing or blank: 400 VALIDATION_FAILED, details.fields.reason).
+        Audited (featured_placement.created; the trimmed reason in metadata.reason, not stored on the
+        placement). Not idempotency-keyed.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -3644,7 +3677,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/FeaturedPlacement"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid body, PRIVATE campaign: details.fields.campaignId, invalid endsAt: details.fields.endsAt)."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid body, missing or blank reason: details.fields.reason, PRIVATE campaign: details.fields.campaignId, invalid endsAt: details.fields.endsAt)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED (no admin:featured:manage, or affiliated with the campaign's organization), REAUTHENTICATION_REQUIRED, or FEATURE_DISABLED (isPaid=true)."}
         "404": {$ref: "#/components/responses/NotFound", description: NOT_FOUND (unknown or deleted campaign).}
@@ -3657,15 +3690,22 @@ paths:
       operationId: adminFeaturedRemove
       summary: Remove a featured placement (soft delete)
       description: |
-        Requires admin:featured:manage and recent re-authentication (403 REAUTHENTICATION_REQUIRED). Sets
-        removedAt; the placement stays listed with include=all. Unknown id: 404; already removed: 409
-        CONFLICT. Returns the placement (status 200, not 204). Audited.
+        Requires admin:featured:manage and recent re-authentication (403 REAUTHENTICATION_REQUIRED). The
+        JSON body must carry a reason (MS §38, D-035; missing body, missing or blank reason: 400
+        VALIDATION_FAILED, details.fields.reason). Sets removedAt; the placement stays listed with
+        include=all. Unknown id: 404; already removed: 409 CONFLICT. Returns the placement (status 200, not
+        204). Audited (featured_placement.removed; the trimmed reason in metadata.reason).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
       x-clipx-permission: "admin:featured:manage"
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FeaturedPlacementRemoveRequest"}
       responses:
         "200":
           description: The removed placement (removedAt set, live false).
@@ -3677,7 +3717,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/FeaturedPlacement"}
-        "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (malformed id).}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (malformed id; missing body, missing or blank reason: details.fields.reason; unknown body keys)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED, or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: NOT_FOUND.}
@@ -3715,7 +3755,9 @@ paths:
       summary: Create a campaign category
       description: |
         Requires admin:categories:manage and recent re-authentication (403 REAUTHENTICATION_REQUIRED). The
-        slug is unique (409 CONFLICT) and immutable afterwards. Audited.
+        slug is unique (409 CONFLICT) and immutable afterwards. A reason is required (MS §38, D-035; missing
+        or blank: 400 VALIDATION_FAILED, details.fields.reason). Audited (campaign_category.created; the
+        trimmed reason in metadata.reason, not stored on the category).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -3738,7 +3780,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/CampaignCategory"}
-        "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (invalid body).}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid body; missing or blank reason: details.fields.reason)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED, or REAUTHENTICATION_REQUIRED."}
         "409": {$ref: "#/components/responses/Conflict", description: CONFLICT (a category with this slug exists).}
@@ -3749,9 +3791,11 @@ paths:
       operationId: adminCategoriesUpdate
       summary: Update a campaign category (name, order, active flag)
       description: |
-        Requires admin:categories:manage and recent re-authentication (403 REAUTHENTICATION_REQUIRED). At
-        least one field; the slug cannot be changed. No version check (no If-Match). Unknown id: 404.
-        Audited.
+        Requires admin:categories:manage and recent re-authentication (403 REAUTHENTICATION_REQUIRED). A
+        reason (MS §38, D-035; missing or blank: 400 VALIDATION_FAILED, details.fields.reason) and at least
+        one of name, sortOrder or isActive (else 400, details.fields._); the slug cannot be changed. No
+        version check (no If-Match). Unknown id: 404. Audited (campaign_category.updated; the trimmed reason in
+        metadata.reason, not stored on the category).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -3774,7 +3818,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/CampaignCategory"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (malformed id, invalid body, empty body: details.fields._, slug sent)."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (malformed id, invalid body, missing or blank reason: details.fields.reason, no field to change: details.fields._, slug sent)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, PERMISSION_DENIED, or REAUTHENTICATION_REQUIRED."}
         "404": {$ref: "#/components/responses/NotFound", description: NOT_FOUND.}
@@ -4167,7 +4211,10 @@ paths:
         updated first. Requires campaign:read (every member role, and a delegated agency through an active
         agency_clients relationship, D-031). Non-members, suspended organizations and unknown ids return
         404 NOT_FOUND. Unknown query keys return 400 VALIDATION_FAILED. requestedRewardBudgetMinor is the
-        requested budget, not confirmed funding. Pass meta.pagination.nextCursor back as `cursor`.
+        requested budget, not confirmed funding. For callers without analytics:read (brand_moderator,
+        brand_member) a row whose campaign is not publicly visible (PRIVATE, or not in ACTIVE, PAUSED or
+        SUBMISSIONS_CLOSED) has requestedRewardBudgetMinor null and budgetRestricted true (D-035); every
+        other row has budgetRestricted false. Pass meta.pagination.nextCursor back as `cursor`.
       tags: [Organizations]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -4367,8 +4414,10 @@ paths:
       summary: Organization (brand) dashboard, non-financial values
       description: |
         MS §14 dashboard over the organization's non-deleted campaigns, optionally one brand. Requires
-        campaign:read (every member role and delegated agencies); non-members 404. A brandId that is not a
-        brand of this organization returns 404 NOT_FOUND. Unknown query keys return 400 VALIDATION_FAILED.
+        analytics:read (brand_owner, brand_admin, brand_analyst, agency_owner, agency_manager, and delegated
+        agency owners/managers; D-035): brand_moderator and brand_member get 403 PERMISSION_DENIED,
+        non-members 404. A brandId that is not a brand of this organization returns 404 NOT_FOUND. Unknown
+        query keys return 400 VALIDATION_FAILED (checked before the permission).
         Real counts only: campaigns per status, active and completed campaigns, pending applications,
         distinct creators with an ACTIVE membership, and up to 10 upcoming dated events of SCHEDULED, ACTIVE,
         PAUSED or SUBMISSIONS_CLOSED campaigns. Values and sections that need tracking, ledger or confirmed
@@ -4376,7 +4425,7 @@ paths:
       tags: [Organizations]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "campaign:read"
+      x-clipx-permission: "analytics:read"
       parameters:
         - {name: brandId, in: query, required: false, description: "Restrict the dashboard to one brand of this organization.", schema: {$ref: "#/components/schemas/Id"}}
       responses:
@@ -4392,7 +4441,7 @@ paths:
                       data: {$ref: "#/components/schemas/OrganizationDashboard"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
-        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (member without analytics:read) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: not a member of the organization, or brandId is not one of its brands."}
   /organizations/{id}/analytics:
     parameters:
@@ -4433,9 +4482,12 @@ paths:
       operationId: organizationActivity
       summary: Organization activity feed (audit trail)
       description: |
-        Audit rows of this organization, newest first. Requires org:read (every member role and delegated
-        agencies); non-members 404. A delegated agency sees only campaign and application events
-        (entityType starting with "campaign", or "application"), never member or settings events.
+        Audit rows of this organization, newest first. Requires analytics:read (brand_owner, brand_admin,
+        brand_analyst, agency_owner, agency_manager, and delegated agency owners/managers; D-035):
+        brand_moderator and brand_member get 403 PERMISSION_DENIED, non-members 404. The query shape (limit,
+        cursor format, unknown keys) is validated before the permission. A delegated agency sees only campaign
+        and application events (entityType starting with "campaign", or "application"), never member or
+        settings events.
         before/after/metadata snapshots are included only for direct members holding org:update (owners and
         admins); IP address and user agent are never returned. Actions by platform staff who are not members
         of the organization are shown as actor {userId: null, displayName: "Platform team"}. A cursor that is
@@ -4444,7 +4496,7 @@ paths:
       tags: [Organizations]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "org:read"
+      x-clipx-permission: "analytics:read"
       parameters:
         - $ref: "#/components/parameters/Limit"
         - {name: cursor, in: query, required: false, description: "meta.pagination.nextCursor of the previous page (an audit entry id; must be a UUID).", schema: {type: string, format: uuid}}
@@ -4463,7 +4515,7 @@ paths:
                         items: {$ref: "#/components/schemas/OrganizationActivityItem"}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
-        "403": {$ref: "#/components/responses/Forbidden", description: "ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (member without analytics:read) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound"}
   /organizations/{id}/creator-lists:
     parameters:
@@ -5841,8 +5893,11 @@ paths:
         (this endpoint uses CONFLICT, not VERSION_CONFLICT). The transition must be allowed by
         TICKET_TRANSITIONS (same-status changes and anything from CLOSED are refused), else 409 CONFLICT with
         details {from, to}; a concurrent change is also 409 CONFLICT. RESOLVED sets resolvedAt to now, CLOSED
-        keeps an existing resolvedAt or sets now, other statuses clear it. version increases by 1. Notifies the
-        requester (support_ticket_update) and is audited (support_ticket.status_changed). No Idempotency-Key.
+        keeps an existing resolvedAt or sets now, other statuses clear it. version increases by 1. A reason is
+        required (MS §38, D-035; missing or blank: 400 VALIDATION_FAILED, details.fields.reason); it is staff
+        only and recorded in the audit log, the requester sees only the new status. Notifies the requester
+        (support_ticket_update) and is audited (support_ticket.status_changed; the trimmed reason in
+        metadata.reason). No Idempotency-Key.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -5865,7 +5920,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/TicketStaffView"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape (status not a staff status, expectedVersion not an integer 1-2147483647, unknown key)."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape (status not a staff status, expectedVersion not an integer 1-2147483647, missing or blank reason: details.fields.reason, unknown key)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
@@ -5878,9 +5933,11 @@ paths:
       summary: Assign or unassign a ticket
       description: |
         assigneeUserId must be an active user holding admin:support:tickets through an unrevoked platform role
-        (else 400 VALIDATION_FAILED, details.fields.assigneeUserId); null unassigns. Allowed on any status. Setting
-        the current assignee again returns 200 unchanged; otherwise version increases by 1 and the change is
-        audited (support_ticket.assigned). The assignee is not notified. No version check, no Idempotency-Key.
+        (else 400 VALIDATION_FAILED, details.fields.assigneeUserId); null unassigns. Allowed on any status. A
+        reason is always required (MS §38, D-035; missing or blank: 400 VALIDATION_FAILED,
+        details.fields.reason). Setting the current assignee again returns 200 unchanged (nothing audited);
+        otherwise version increases by 1 and the change is audited (support_ticket.assigned; the trimmed
+        reason in metadata.reason). The assignee is not notified. No version check, no Idempotency-Key.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -5903,7 +5960,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/TicketStaffView"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape or the assignee is not active support staff (details.fields.assigneeUserId)."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape (missing or blank reason: details.fields.reason) or the assignee is not active support staff (details.fields.assigneeUserId)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
@@ -6923,6 +6980,7 @@ components:
         - "finance:adjustment:approve"
         - "finance:payout:approve"
         - "admin:campaigns:review"
+        - "admin:campaigns:suspend"
         - "admin:featured:manage"
         - "admin:categories:manage"
     Permission:
@@ -7062,6 +7120,15 @@ components:
       required: [reason]
       properties:
         reason: {$ref: "#/components/schemas/AdminReason"}
+    AdminActionReason:
+      type: string
+      description: |
+        Reason for an implemented administrative action (adminReasonSchema in packages/contracts/src/envelope.ts;
+        MS §38, D-035). Required; trimmed before validation, so whitespace-only is refused; 1-1000 characters
+        after trimming. Missing, blank or too long: 400 VALIDATION_FAILED with details.fields.reason. The
+        trimmed text is stored in the audit record's metadata.reason.
+      minLength: 1
+      maxLength: 1000
     AuditLogEntry:
       type: object
       required: [id, occurredAt, action, actorType]
@@ -7251,6 +7318,32 @@ components:
           properties:
             campaignId: {$ref: "#/components/schemas/Id"}
         - $ref: "#/components/schemas/CampaignBudgetSummary"
+    CampaignDetailBudget:
+      type: object
+      description: |
+        Campaign.budget (toCampaignDto). restricted is true only for organization viewers (viewer.access =
+        organization) without analytics:read (brand_moderator, brand_member) when the campaign is not publicly
+        visible (PRIVATE, or not in ACTIVE, PAUSED or SUBMISSIONS_CLOSED; budgetVisibleTo, D-035); then
+        requestedRewardBudgetMinor and funding are null. Reviewers and public viewers always get restricted
+        false.
+      required: [currency, requestedRewardBudgetMinor, funding, committedMinor, rewardedMinor, remainingMinor, availability, restricted]
+      properties:
+        currency: {$ref: "#/components/schemas/Currency"}
+        requestedRewardBudgetMinor:
+          description: Requested (not confirmed) reward budget in paise; null when not set or when restricted.
+          oneOf:
+            - $ref: "#/components/schemas/Money"
+            - type: "null"
+        funding:
+          description: Funding status (see CampaignFunding); null when restricted.
+          oneOf:
+            - $ref: "#/components/schemas/CampaignFunding"
+            - type: "null"
+        committedMinor: {type: "null", description: Phase 3.}
+        rewardedMinor: {type: "null", description: Phase 3.}
+        remainingMinor: {type: "null", description: Phase 3.}
+        availability: {$ref: "#/components/schemas/CampaignPhase3Availability"}
+        restricted: {type: boolean, description: "true when the budget figures are withheld from this viewer (D-035)."}
     CampaignStats:
       type: object
       required: [activeCreators, views, rewardedMinor, availability]
@@ -7275,7 +7368,8 @@ components:
           enum: [organization, reviewer, public]
           description: |
             organization = a member of the owning organization or a delegated agency; reviewer = a platform user with
-            admin:campaigns:review (not for drafts); public = everyone else, including guests.
+            admin:campaigns:review (not for drafts), or with admin:campaigns:suspend only for a campaign in
+            SUSPENSION_VISIBLE_STATUSES (D-035); public = everyone else, including guests.
         isCreatorMember: {type: boolean, description: The caller is an ACTIVE creator member of the campaign.}
         permissions:
           type: array
@@ -7391,7 +7485,7 @@ components:
         schedule: {$ref: "#/components/schemas/CampaignSchedule"}
         maxCreators: {type: [integer, "null"]}
         applicationQuestions: {type: array, items: {type: string}}
-        budget: {$ref: "#/components/schemas/CampaignBudgetSummary"}
+        budget: {$ref: "#/components/schemas/CampaignDetailBudget"}
         stats: {$ref: "#/components/schemas/CampaignStats"}
         activeRuleVersion:
           description: The rule version frozen at publish (BR-208); null before the first publish.
@@ -7545,6 +7639,16 @@ components:
       properties:
         expectedVersion: {type: integer, minimum: 1, maximum: 2147483647, description: The campaign's current version.}
         reason: {type: string, maxLength: 1000, description: Trimmed; recorded in the audit log.}
+    AdminCampaignDecisionRequest:
+      type: object
+      description: |
+        Body of POST /admin/campaigns/{id}/approve, reject, suspend and reinstate (adminDecisionSchema). Unlike
+        CampaignTransitionRequest, the reason is required for every decision (MS §38, D-035).
+      additionalProperties: false
+      required: [expectedVersion, reason]
+      properties:
+        expectedVersion: {type: integer, minimum: 1, maximum: 2147483647, description: The campaign's current version.}
+        reason: {$ref: "#/components/schemas/AdminActionReason"}
     CampaignRuleSnapshot:
       type: object
       description: Frozen copy of everything that governs creators' work at publish time (ruleSnapshot, BR-208).
@@ -7564,13 +7668,19 @@ components:
         schedule: {$ref: "#/components/schemas/CampaignSchedule"}
         budget:
           type: object
+          description: |
+            The frozen budget. For organization viewers without analytics:read on a campaign that is not publicly
+            visible (D-035; GET /campaigns/{id}/rules and /rule-versions) it is replaced by {currency,
+            requestedRewardBudgetMinor: null, restricted: true}.
           required: [currency, requestedRewardBudgetMinor]
           properties:
             currency: {$ref: "#/components/schemas/Currency"}
             requestedRewardBudgetMinor:
+              description: Null when not set or when restricted.
               oneOf:
                 - $ref: "#/components/schemas/Money"
                 - type: "null"
+            restricted: {type: boolean, const: true, description: Present only when the budget is withheld from this viewer.}
         maxCreators: {type: [integer, "null"]}
         applicationQuestions: {type: array, items: {type: string}}
     CampaignRuleVersion:
@@ -8165,21 +8275,29 @@ components:
     CategoryCreateRequest:
       type: object
       additionalProperties: false
-      required: [slug, name]
+      required: [slug, name, reason]
       properties:
         slug: {type: string, maxLength: 60, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", description: Trimmed and lower-cased before validation. Unique; cannot be changed later.}
         name: {type: string, minLength: 2, maxLength: 80, description: Trimmed before validation.}
         sortOrder: {type: integer, minimum: 0, maximum: 10000, default: 0}
         isActive: {type: boolean, default: true}
+        reason: {$ref: "#/components/schemas/AdminActionReason", description: Recorded in the audit log (metadata.reason); not stored on the category.}
     CategoryUpdateRequest:
       type: object
       additionalProperties: false
-      minProperties: 1
-      description: At least one field (else 400 VALIDATION_FAILED, details.fields._). The slug is immutable (sending it returns 400).
+      required: [reason]
+      description: |
+        A reason and at least one of name, sortOrder or isActive (else 400 VALIDATION_FAILED,
+        details.fields._). The slug is immutable (sending it returns 400).
+      anyOf:
+        - required: [name]
+        - required: [sortOrder]
+        - required: [isActive]
       properties:
         name: {type: string, minLength: 2, maxLength: 80, description: Trimmed before validation.}
         sortOrder: {type: integer, minimum: 0, maximum: 10000}
         isActive: {type: boolean}
+        reason: {$ref: "#/components/schemas/AdminActionReason", description: Recorded in the audit log (metadata.reason); not stored on the category.}
     FeaturedPlacement:
       type: object
       required: [id, campaign, sortOrder, startsAt, endsAt, isPaid, live, createdAt, removedAt]
@@ -8196,13 +8314,21 @@ components:
     FeaturedPlacementCreateRequest:
       type: object
       additionalProperties: false
-      required: [campaignId]
+      required: [campaignId, reason]
       properties:
         campaignId: {$ref: "#/components/schemas/Id"}
         sortOrder: {type: integer, minimum: 0, maximum: 10000, default: 0, description: Lower values are shown first.}
         startsAt: {type: string, format: date-time, description: ISO 8601 with offset; default now. May be in the past.}
         endsAt: {type: [string, "null"], format: date-time, description: ISO 8601 with offset; null or omitted = no end. Must be in the future and after startsAt.}
         isPaid: {type: boolean, description: Only false (or omitted) is accepted; true returns 403 FEATURE_DISABLED (details.flag placements.paid).}
+        reason: {$ref: "#/components/schemas/AdminActionReason", description: Recorded in the audit log (metadata.reason); not stored on the placement.}
+    FeaturedPlacementRemoveRequest:
+      type: object
+      description: Body of DELETE /admin/featured-placements/{id} (featuredPlacementRemoveSchema).
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {$ref: "#/components/schemas/AdminActionReason"}
     SandboxConnection:
       type: object
       description: A simulated platform connection (D-023). Stores no handle, follower or view data.
@@ -8619,7 +8745,7 @@ components:
     # ---------- organization campaigns, dashboard, analytics, activity
     OrganizationCampaignListItem:
       type: object
-      required: [id, slug, title, status, visibility, rewardModel, brandName, requestedRewardBudgetMinor, startsAt, endsAt, activeMembers, updatedAt, version]
+      required: [id, slug, title, status, visibility, rewardModel, brandName, requestedRewardBudgetMinor, budgetRestricted, startsAt, endsAt, activeMembers, updatedAt, version]
       properties:
         id: {$ref: "#/components/schemas/Id"}
         slug: {type: string}
@@ -8632,10 +8758,16 @@ components:
             - type: "null"
         brandName: {type: [string, "null"]}
         requestedRewardBudgetMinor:
-          description: Requested reward budget in paise; not confirmed funding.
+          description: Requested reward budget in paise; not confirmed funding. Null when not set or when budgetRestricted is true.
           oneOf:
             - $ref: "#/components/schemas/Money"
             - type: "null"
+        budgetRestricted:
+          type: boolean
+          description: |
+            true when the caller lacks analytics:read (brand_moderator, brand_member) and the campaign is not
+            publicly visible (PRIVATE, or not in ACTIVE, PAUSED or SUBMISSIONS_CLOSED); the budget figure is then
+            withheld (D-035).
         startsAt: {type: [string, "null"], format: date-time}
         endsAt: {type: [string, "null"], format: date-time}
         activeMembers: {type: integer, minimum: 0, description: "Creators with an ACTIVE membership."}
@@ -9211,7 +9343,7 @@ components:
       properties:
         action: {type: string, examples: [support_ticket.status_changed]}
         actorUserId: {type: [string, "null"]}
-        metadata: {description: Audit metadata (never message bodies); may be null.}
+        metadata: {description: "Audit metadata (never message bodies; status changes and assignments include the staff reason); may be null."}
         at: {$ref: "#/components/schemas/Timestamp"}
     TicketStaffDetail:
       allOf:
@@ -9237,20 +9369,22 @@ components:
     TicketStatusChangeRequest:
       type: object
       additionalProperties: false
-      required: [status, expectedVersion]
+      required: [status, expectedVersion, reason]
       properties:
         status: {$ref: "#/components/schemas/TicketStaffStatus"}
         expectedVersion: {type: integer, minimum: 1, maximum: 2147483647}
+        reason: {$ref: "#/components/schemas/AdminActionReason", description: "Recorded in the audit log (metadata.reason); staff only, the requester sees only the new status."}
     TicketAssignRequest:
       type: object
       additionalProperties: false
-      required: [assigneeUserId]
+      required: [assigneeUserId, reason]
       properties:
         assigneeUserId:
           description: A support staff user id, or null to unassign.
           oneOf:
             - $ref: "#/components/schemas/Id"
             - type: "null"
+        reason: {$ref: "#/components/schemas/AdminActionReason", description: Recorded in the audit log (metadata.reason).}
 
     # ---------- referrals and leaderboard
     ReferralSummary:
