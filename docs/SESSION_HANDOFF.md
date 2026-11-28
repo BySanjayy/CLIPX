@@ -1,12 +1,12 @@
 # CLIPX — Session Handoff
 
-**Updated:** 2026-11-28, Session 6 (Phase 2 final decisions D-035 implemented, awaiting user approval)
+**Updated:** 2026-11-28, Session 7 (Phase 2 final review D-036: NOT READY; corrective batch and merge plan await approval)
 
 ## 1. Where things stand
 - **Project:** CLIPX, creator rewards marketplace owned by LIMAT. India first, INR.
-- **Phase:** **Phase 2 closure-audited with the final decisions applied (32/33 criteria MET; 29 PARTIAL: manual screen-reader and dark-contrast reviews); awaiting the user's approval for merge, release or the next phase.** Phase 3 NOT approved. No real payments, payouts, withdrawals or platform integrations. Decisions D-019..D-035.
-- **Git:** branch **`feat/clipx-marketplace`** (48 commits after `main` = tag `phase-1` = `a5284cd`; not merged, not tagged). Corrected Phase 1 snapshot: branch `checkpoint/phase-1-corrected` = annotated tag `phase-1-corrected` (`2898245`); `phase-1` itself was not moved. `feat/clipx-foundation` unchanged. No remote, nothing pushed.
-- **Implemented:** see `docs/ARCHITECTURE.md` §1 and `docs/FEATURE_MATRIX.md` (86 VERIFIED, 38 IMPLEMENTED_UNVERIFIED, 97 IN_PROGRESS, 12 FEATURE_GATED, 2 DEFERRED_WITH_REASON, 4 BLOCKED, 205 NOT_STARTED of 444). Phase 1 follow-ups: the tracking table at the end of FEATURE_MATRIX.md. Phase 2 scope: `docs/PHASE2_SCOPE_PROPOSAL.md`.
+- **Phase:** **Phase 2 final review done (D-036): NOT READY for merge approval** (29/33 criteria MET; 8, 20, 21, 29 PARTIAL). Corrective batch R-1..R-10 and policy decisions P-1..P-7 are proposed in DEVELOPMENT_PROGRESS.md and await the user; the merge plan is prepared, not executed. Phase 3 NOT approved. No real payments, payouts, withdrawals or platform integrations. Decisions D-019..D-036.
+- **Git:** branch **`feat/clipx-marketplace`** (49 commits after `main` = tag `phase-1` = `a5284cd`; `main` is the merge base, so a merge is conflict-free; not merged, not tagged). Corrected Phase 1 snapshot: branch `checkpoint/phase-1-corrected` = annotated tag `phase-1-corrected` (`2898245`); `phase-1` itself was not moved. `feat/clipx-foundation` unchanged. No remote, nothing pushed.
+- **Implemented:** see `docs/ARCHITECTURE.md` §1 and `docs/FEATURE_MATRIX.md` (84 VERIFIED, 38 IMPLEMENTED_UNVERIFIED, 99 IN_PROGRESS, 12 FEATURE_GATED, 2 DEFERRED_WITH_REASON, 4 BLOCKED, 205 NOT_STARTED of 444). Phase 1 follow-ups: the tracking table at the end of FEATURE_MATRIX.md. Phase 2 scope: `docs/PHASE2_SCOPE_PROPOSAL.md`.
 - **Note:** the `phase-1` tag's FEATURE_MATRIX.md has no requirement rows (closure-script regex bug); use `phase-1-corrected` for the Phase 1 snapshot.
 - **Permissions (D-035):** brand moderators and members have no campaign budget/analytics/activity/export or organization dashboard/activity (`analytics:read`); risk reviewers hold `admin:campaigns:suspend` only; every admin state change needs a reason (`adminReasonSchema`).
 
@@ -53,7 +53,7 @@ E2E reads one-time tokens from the outbox, so run it **without** the worker (the
 - Production stays blocked until: client-IP topology verified (D-019), admin 2FA (D-026), durable storage + scanning (D-025), CSP without 'unsafe-inline', legal texts published.
 
 ## 7. Next steps
-**Stop and wait.** The D-035 final report has been delivered. The user decides: approval to merge or tag Phase 2 (and how), whether `main` moves to `phase-1-corrected`, review of the D-035 implementer choices, and Phase 3 approval. Do not merge, push, tag or start Phase 3 without explicit approval.
+**Stop and wait.** The D-036 final review has been delivered. The user decides: the corrective batch R-1..R-10, the policy items P-1..P-7, then the merge plan (non-fast-forward merge into `main`, tag `phase-2` on the merge commit) and Phase 3. Do not merge, push, tag, seed the database or start Phase 3 without explicit approval.
 
 ## 8. Startup checklist for the next session
 Read: MASTER_SPECIFICATION → MASTER_EXECUTION_PROMPT → DEVELOPMENT_PROGRESS → SESSION_HANDOFF → FEATURE_MATRIX → DECISIONS → ARCHITECTURE. Then:

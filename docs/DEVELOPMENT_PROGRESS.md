@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-28 (Session 6, Phase 2 final decisions D-035) |
+| Last updated | 2026-11-28 (Session 7, Phase 2 final review D-036) |
 | Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
-| Current phase | **Phase 2 final decisions implemented (D-035); awaiting the user's approval** for merge, release or the next phase, on `feat/clipx-marketplace` |
-| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and manual dark-theme contrast review not done). |
+| Current phase | **Phase 2 final review done (D-036): NOT READY for merge approval** until the proposed corrective batch R-1..R-10 is approved and done; on `feat/clipx-marketplace` |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. Acceptance criteria re-assessed by the final review: 29 MET, 4 PARTIAL (8, 20, 21 from review findings R-1, R-7, R-8; 29 accessibility). |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (48 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
-| Uncommitted changes | None after the D-035 docs commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (49 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
+| Uncommitted changes | None after the D-036 review-record commit |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
 | 1 | Foundation, architecture, design system, core infrastructure | COMPLETE (closure-reviewed, tag `phase-1`) | Yes (2026-11-27) |
-| 2 | Core marketplace and user workflows | IMPLEMENTED, closure-audited, final decisions applied (32/33 criteria MET, 1 PARTIAL) | Yes (2026-11-27) |
+| 2 | Core marketplace and user workflows | IMPLEMENTED, final review done (29/33 criteria MET, 4 PARTIAL; corrective batch proposed, D-036) | Yes (2026-11-27) |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
@@ -58,7 +58,7 @@ Total automated tests: **515 passing, 0 failing** (454 + 61 e2e).
 
 ## Phase 2 acceptance criteria (after the closure audit, 2026-11-28)
 
-MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **32 MET, 1 PARTIAL, 0 NOT MET** (criterion 5 moved to MET after D-035).
+MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **29 MET, 4 PARTIAL, 0 NOT MET** after the final review (D-036): criterion 5 moved to MET after D-035; criteria 8, 20 and 21 moved to PARTIAL because of confirmed review findings R-1, R-7 and R-8.
 
 | # | Criterion | Verdict | Evidence / remaining gap |
 |---|---|---|---|
@@ -69,7 +69,7 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 5 | Role matrix | MET | role-matrix.integration.test.ts: 1,031 cells (63 org endpoints × 10 actors, 6 admin rows × 15 actors, 149-route isolation sweep) with the user's D-035 decisions as expectations; phase2-decisions.integration.test.ts (27) covers payload redaction, risk-reviewer suspension and reasons; permissions-decisions.spec.ts in the browser |
 | 6 | Tenant isolation / IDOR | MET | role-matrix isolation sweep: 149 org-B :id routes × owner A and A's agency → 404, B rows unchanged |
 | 7 | Agency scope | MET | creators-agency, role-matrix |
-| 8 | Private campaigns | MET | marketplace, security-review (F1, F12) |
+| 8 | Private campaigns | **PARTIAL** | API: marketplace, security-review (F1, F12). Final review R-1: an ASSIGNED invitation has no path in the web (notification without link, email to /login, no invitations list) |
 | 9 | Pre-activation visibility | MET | marketplace (by id, slug, rules, assets) |
 | 10 | Transition tables | MET | campaigns (exhaustive), marketplace-applications (terminal states); `end` FEATURE_DISABLED (D-031); C22 added (D-033) |
 | 11 | Activation guard | MET | campaigns, worker campaign-jobs |
@@ -81,8 +81,8 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 17 | Join checks | MET | marketplace-joining |
 | 18 | Application transitions | MET | marketplace-applications |
 | 19 | Idempotency on mutations | MET | campaigns (create, cancel), applications, creators-agency |
-| 20 | Audit rows | MET | audit-transitions.integration.test.ts: every lifecycle/admin action with actor, before/after, from/to/reason, requestId |
-| 21 | Notifications | MET | engagement; campaign_recommendation explicitly gated (notification-gating.integration.test.ts, gated-features.spec.ts) |
+| 20 | Audit rows | **PARTIAL** | audit-transitions.integration.test.ts covers lifecycle and admin actions with actor, before/after, from/to/reason, requestId. Final review R-7: invitation expiry (worker), revoke on leaving PRIVATE and the create-time expiry sweep write no audit row; invitation use, decline and revoke write no outbox event |
+| 21 | Notifications | **PARTIAL** | engagement; campaign_recommendation explicitly gated (notification-gating.integration.test.ts, gated-features.spec.ts). Final review R-8: deadline auto-close sends no `campaign_ending`; R-1: the invitation notification has no link |
 | 22 | Sandbox guards | MET | config, boot-checks (production refuses simulated rows), DB CHECKs |
 | 23 | Simulated labelling | MET | e2e label assertions on every interface showing simulated funding or connections; copy lint |
 | 24 | No ledger/payment tables | MET | database phase2 |
@@ -90,11 +90,42 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 26 | Discover behaviour | MET | creator-marketplace, states |
 | 27 | Uploads | MET | files (10 MB, signature, scan); presigned URLs changed by D-025 |
 | 28 | Responsive | MET | phase2-a11y (every screen at 9 widths; sticky summary; mobile bottom action) |
-| 29 | Accessibility | **PARTIAL** | Automated: axe light+dark on every screen, keyboard-only builder/drawer/join/apply/ticket, dialog focus trap and return, 44 px targets on 33 screens, reduced motion (keyboard-targets, phase2-a11y, buttons-motion). Missing: the MANUAL recorded screen-reader pass of journeys 1-3 (cannot be done by automation) and the manual dark-theme contrast review (D-007a) |
+| 29 | Accessibility | **PARTIAL** | Automated: axe light+dark on every screen, keyboard-only builder/drawer/join/apply/ticket, dialog focus trap and return, 44 px targets on 33 screens, reduced motion (keyboard-targets, phase2-a11y, buttons-motion). Final review (D-036): computed contrast of every used token pair; two failures (dark primary-button hover text 3.77:1; danger text on muted surfaces 4.21:1 dark, 4.41:1 light), not fixed (design sign-off). Missing: a real screen-reader pass of journeys 1-3 (NVDA, Narrator or VoiceOver; headings, landmarks, labels, errors, dialogs, toasts, status changes) and a human visual dark-theme review incl. hover, focus and disabled states |
 | 30 | Loading/empty/error states, no dead buttons | MET | states.spec (16 screens incl. retry and recovery), empty-states.spec (9 lists), buttons-motion.spec (24 screens) |
 | 31 | Gated features | MET | gated-features.spec (UI) + API tests |
 | 32 | Support internal notes / attachments | MET | engagement |
 | 33 | Regression + traceability | MET | results above; FEATURE_MATRIX updated |
+
+
+## Phase 2 final review findings (2026-11-28, D-036; nothing fixed yet)
+
+Confirmed = re-read in the code by the implementer; reported = reviewer finding not independently re-checked.
+
+| ID | Severity | Finding | Evidence | Proposed correction |
+|---|---|---|---|---|
+| R-1 | High (functional) | An ASSIGNED private-campaign invitation gives the creator no way in from the web: the notification has no link, the email links to /login, there is no invitations list, private campaigns are not in discovery | confirmed: invitations.ts notify data (campaignId, slug); engagement-screens.tsx notification list renders title/body only | Link `campaign_invitation` notifications to /creator/campaigns/:id; e2e for the assigned flow |
+| R-2 | Medium (privacy) | GET /organizations/:id/activity names creators by their private account name (`user.displayName`), against D-032 F2/F3; creator rows (join, leave, invitation used/declined, application) carry the brand's organizationId | confirmed: creators/organizations.ts listActivity; marketplace/joining.ts, applications.ts audit calls | Use the public profile name/handle for creator actors; regression test |
+| R-3 | Medium (honesty) | The referrals screen says sign-ups are attributed, but no web flow calls POST /referrals/claim or reads `?ref=` | confirmed: no caller in apps/web; engagement-screens.tsx copy | Claim after registration when `ref` is present, or change the copy |
+| R-4 | Medium | REJECTED campaigns show "Submit for review", which the API refuses (submitForReview requires DRAFT; only a builder save moves REJECTED to DRAFT) | confirmed: builder.tsx isDraft; service.ts submitForReview | Save (C20) before submit, or hide until edited |
+| R-5 | Medium | A deactivated category the creator picked blocks every preferences save (web resends it, API rejects inactive slugs) | confirmed: creator/preferences.tsx, creators/profile.ts | Drop inactive slugs on save, or show them for removal |
+| R-6 | Medium (race) | A requester reply can reopen a CLOSED ticket or overwrite ESCALATED: unlocked read, then an update guarded by id only | confirmed: engagement/support.ts requester reply | Guard the update on version/status or lock the row; test |
+| R-7 | Medium-low | Invitation transitions without audit (worker expiry, revoke on leaving PRIVATE, expiry sweep on create) and without outbox (use, decline, revoke), against STATE_MACHINES §0 | confirmed: worker campaign-jobs.ts invitation expiry; reported: the other paths | Add audit and outbox rows; tests |
+| R-8 | Low-medium | Deadline auto-close (C10/C11) writes only an outbox topic nothing consumes; members get no `campaign_ending` | confirmed: worker relay handles `email.*` only | Notify members in the job like the manual close |
+| R-9 | Low | Non-numeric money strings ("abc", "1.5") make Zod throw inside the refine: PATCH /campaigns/:id answers 500, not 400 (D-032 F7) | confirmed by running the schemas | Guard `positiveMoney` like `moneyStringSchema`; test |
+| R-10 | Low (a11y) | Dark primary-button hover text 3.77:1; danger text on muted surfaces 4.21:1 dark, 4.41:1 light | computed from tokens.css | See D-036 (needs design sign-off) |
+
+**Policy decisions needed (no code change proposed without a decision):**
+- P-1: the staff support queue (`admin:support:tickets`) goes to support agent, platform admin and super admin, and shows unmasked requester emails. PERMISSIONS_MATRIX §4.2 grants support tickets to support agent, risk reviewer and super admin (not platform admin) and masked PII for support. Confirmed.
+- P-2: a brand reviewer who is also a creator can accept their own application (no `creatorId !== caller` check); latent while joins need a platform connection. Reported.
+- P-3: `SANDBOX_PLATFORM_CONNECTIONS_ENABLED` and `UPLOADS_DEV_SCAN_AUTOCLEAN` are refused only in production, but D-023 and D-025 say local/test only (staging could mark uploads clean unscanned). Confirmed.
+- P-4: former staff (role revoked, or now an org member) appear by name for their past admin actions in brand feeds. Confirmed.
+- P-5: `brand_member` holds `submission:read` (PERMISSIONS_MATRIX §4.1 denies it); unused until Phase 3 submissions. Reported.
+- P-6: the automatic C4 step (approve → FUNDING_REQUIRED) is audited with actorType `system` and the reviewer's user id. Reported.
+- P-7: STATE_MACHINES §0 promises a DB trigger re-checking (from, to) pairs and lists PENDING_REVIEW → FUNDING_REQUIRED nowhere, while the code table allows it; no such trigger exists. Reported.
+
+**Lower findings (reported; for the backlog):** admin support queue shows only the 50 oldest tickets; notifications and the requester's tickets stop at 50; staff can type replies on CLOSED tickets; "Review applications" shown to roles the API refuses; the simulated-funding button appears where the route is off; invitation status filter disagrees with the Expired badge; saved-campaign count disagrees with its list; OpenAPI JoinBlocked says `details.reason` is always present (APPLICATION_REQUIRED has none); `?ticket=` goes into API paths unencoded (no exploitable target found); stale marketing copy (withdrawals, "phase 2"); analysts and agencies see an empty status history (snapshots hidden); LINK-invitation decline writes an audit row on every call; apply/withdraw loops notify reviewers without a rate limit; GET /organizations/:id/campaigns does not check its cursor belongs to the org; featured-placement reasons visible to owners in feed snapshots; losing creator status does not stop admission; invitation and ticket caps are check-then-insert; application expiry is never set; G-12 concurrent organization slug still 500 (REQ-30.04, lowered in 7b3138f with this reason); test name "C1..C11, C14" over-claims and one D-035 assertion only checks `after.status` is truthy.
+
+**Reviewed with no issue:** authentication and CSRF, agency delegation, D-035 grants and budget redaction, campaign lifecycle guards (C1–C22), admin decision order (gate, permission, re-auth, reason before any write), files, idempotency, log redaction, migrations (additive), production refusals and money safety, web↔API paths/bodies/fields, OpenAPI request/response samples (except the JoinBlocked note), simulated labels, web security (no dangerouslySetInnerHTML, safe redirects, CSP connect-src 'self').
 
 ## Session log
 
@@ -164,13 +195,21 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 7. UI updated by a delegated agent and reviewed; out-of-scope support-ticket assign buttons it added were removed. OpenAPI updated by a delegated agent and re-validated.
 8. Docs: D-035, PERMISSIONS_MATRIX §8, FEATURE_MATRIX (row notes; counts unchanged), this file, SESSION_HANDOFF.
 
+### Session 7 — 2026-11-28 (Phase 2 final review; no code change, no merge, no Phase 3)
+1. Verified Git state against the reported one (branch, HEAD `cdccbad`, tags, `main` = merge base `a5284cd`, no remote, clean tree); Phase 1 matrix history checked from file contents (D-036).
+2. Independent review of the 267-file Phase 2 diff by three read-only reviewers; findings re-checked in the code and recorded above (R-1..R-10, P-1..P-7).
+3. Re-ran cheap checks: OpenAPI drift 4/4, 269 operations, 1,790 $refs, no problems; format:check pass; source hashes unchanged; immutable spec files unchanged main..HEAD; no generated files, secrets, provider SDKs or outbound calls in the diff. Confirmed from logs: 43/43 turbo, 482 unit/integration, 64 e2e; no tracked code file changed after the logged run started.
+4. Local dev database: not running at review time (stopped outside this session); no file in `.local/pg` changed after the last identical fingerprint (06:58); not started, seeded or modified.
+5. Accessibility: computed contrast check (two failures); no screen reader available to operate. Funding placeholders re-verified (D-036).
+6. Merge plan prepared, not executed; awaiting the user's approval.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Approval to merge or tag Phase 2 (strategy), and whether `main` should move to `phase-1-corrected`; review of the D-035 implementer choices (risk-reviewer supporting read, creators list kept readable) | User |
+| B-7 | Approval of the corrective batch R-1..R-10 and decisions P-1..P-7 (D-036); then approval of the merge plan and `phase-2` tag; review of the D-035 implementer choices | User |
 | B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
 | B-10 | Local dev database `.local/pg` is WIN1252 and preserved (D-035); a UTF-8 conversion is a separate task with a backup and approval plan | User (only if wanted) |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
@@ -180,4 +219,4 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite uses about 49 of the 60 email verifications allowed per IP per hour, so new specs must reuse sessions (`useSession`); e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
 
 ## Exact next action
-**Stop.** The D-035 final report has been delivered; wait for the user's explicit approval before any merge, release or next phase. Do not start Phase 3, real social integrations, payouts or the ledger.
+**Stop.** The D-036 final review report has been delivered; wait for the user's explicit approval of the corrective batch and, after it, of the merge plan. Do not merge, tag, push, seed the database or start Phase 3.
