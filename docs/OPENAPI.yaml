@@ -39,7 +39,8 @@ info:
       `additionalProperties: false` reject unknown keys (400); the others silently drop unknown keys.
     * Unknown routes: 404 NOT_FOUND. Unexpected failures: 500 INTERNAL_ERROR (no stack traces).
 
-    Money: integer paise serialized as decimal strings (D-012). Envelopes: MS §30.
+    Money: integer paise serialized as decimal strings (D-012; see the Money schema for input validation:
+    a malformed or non-integer money string is always 400 VALIDATION_FAILED, never 500). Envelopes: MS §30.
     Errors: MS §30, §39. Idempotency: MS §37, §39. Auth: MS §11, §31.
 servers:
   - url: /api/v1
@@ -1686,7 +1687,11 @@ paths:
         details.supported); a thumbnail or cover file that is not clean returns 422 UPLOAD_REJECTED
         (details.scanStatus, details.fields); an unknown brand, inactive category, unusable file,
         maxDurationSeconds below minDurationSeconds, endsAt or submissionDeadlineAt not after startsAt return
-        400 VALIDATION_FAILED with details.fields. Leaving PRIVATE visibility revokes pending invitations.
+        400 VALIDATION_FAILED with details.fields. Money (Money schema, R-9): a requestedRewardBudgetMinor or
+        reward rule amount that is not an integer paise string greater than 0 (e.g. "1.5", "abc", "0")
+        returns 400 VALIDATION_FAILED (details.fields.requestedRewardBudgetMinor or
+        details.fields["rewardRules.<field>"]), never 500. Leaving PRIVATE visibility revokes pending
+        invitations.
         Audited (campaign.draft_saved, changed field names; budget before/after).
       tags: [Campaigns]
       x-clipx-phase: 2
@@ -1822,8 +1827,10 @@ paths:
       description: |
         C1: DRAFT -> PENDING_REVIEW (STATE_MACHINES §1). Checks, in order: expectedVersion equals the current
         version (else 409 CAMPAIGN_VERSION_CONFLICT, details.currentVersion); the campaign is a DRAFT (else
-        409 INVALID_CAMPAIGN_TRANSITION, details.from/to; a REJECTED campaign returns to DRAFT on its next
-        PATCH); all eight builder steps are complete (else 422 CAMPAIGN_INCOMPLETE with details.steps and
+        409 INVALID_CAMPAIGN_TRANSITION, details.from/to; an unedited REJECTED campaign is refused this way,
+        and returns to DRAFT (C20) on its next PATCH or on an asset added or removed with POST
+        /campaigns/{id}/assets or DELETE /campaigns/{id}/assets/{assetId}, after which it can be submitted with
+        the new version); all eight builder steps are complete (else 422 CAMPAIGN_INCOMPLETE with details.steps and
         details.incompleteSteps). Records the step-8 acceptances (content_rights, campaign_policy,
         commercial_terms; BR-207) and sets submittedForReviewAt. Requires campaign:publish (brand_owner,
         brand_admin, or a delegated agency_owner or agency_manager). Idempotency-Key is optional: with a
@@ -2193,8 +2200,13 @@ paths:
         (or be the caller's own file without an organization; else 400 VALIDATION_FAILED, details.fields.fileId
         "File not found"), must be clean (422 UPLOAD_REJECTED, details.scanStatus) and must not already be
         attached (409 CONFLICT). Requires campaign:update.
-        State rules (F5, what reviewers approved must not change silently): allowed in DRAFT and REJECTED;
-        allowed in APPROVED, FUNDING_REQUIRED and SCHEDULED, but the change invalidates the approval and moves
+        State rules (F5, what reviewers approved must not change silently), checked under a row lock on the
+        campaign: allowed in DRAFT; allowed in REJECTED, where the change is a brand edit that moves the
+        campaign back to DRAFT in the same transaction (C20, R-4: version + 1, audited
+        campaign.returned_to_draft with metadata.change = asset_added, outbox campaign.draft), so POST
+        /campaigns/{id}/submit-for-review then works with the new version (an unedited REJECTED campaign
+        stays 409 INVALID_CAMPAIGN_TRANSITION there); allowed in APPROVED, FUNDING_REQUIRED and SCHEDULED,
+        but the change invalidates the approval and moves
         the campaign back to PENDING_REVIEW in the same transaction (C22: version + 1, review fields cleared,
         submittedForReviewAt reset, audited campaign.approval_invalidated); refused with 409 ASSETS_LOCKED
         (details.status) in PENDING_REVIEW, ACTIVE, PAUSED, SUBMISSIONS_CLOSED, SETTLING, COMPLETED, CANCELLED,
@@ -2239,9 +2251,11 @@ paths:
       operationId: campaignsAssetsRemove
       summary: Remove a campaign asset
       description: |
-        Soft-removes the asset (the file itself is kept). Same state rules as attaching: allowed in DRAFT and
-        REJECTED; in APPROVED, FUNDING_REQUIRED and SCHEDULED it moves the campaign back to PENDING_REVIEW
-        (approval invalidated, C22); 409 ASSETS_LOCKED (details.status) in PENDING_REVIEW, ACTIVE, PAUSED,
+        Soft-removes the asset (the file itself is kept). Same state rules as attaching: allowed in DRAFT;
+        in REJECTED it moves the campaign back to DRAFT (C20, R-4: version + 1, audited
+        campaign.returned_to_draft with metadata.change = asset_removed, outbox campaign.draft), after which
+        submit-for-review works with the new version; in APPROVED, FUNDING_REQUIRED and SCHEDULED it moves the
+        campaign back to PENDING_REVIEW (approval invalidated, C22); 409 ASSETS_LOCKED (details.status) in PENDING_REVIEW, ACTIVE, PAUSED,
         SUBMISSIONS_CLOSED, SETTLING, COMPLETED, CANCELLED, ARCHIVED and SUSPENDED. An asset that is not on this
         campaign or already removed returns 404. Requires campaign:update. No Idempotency-Key. Audited
         (campaign.asset_removed).
@@ -2503,8 +2517,12 @@ paths:
       description: |
         The campaign's audit entries, newest first (createdAt, id). before, after and metadata are returned only
         to direct members with org:update (brand_owner, brand_admin of the owning organization; not agencies);
-        everyone else gets null. Platform staff who are not members of the organization appear as "Platform
-        team" without an id. Never includes IP addresses or user agents. Cursor pagination; unknown query
+        everyone else gets null. Actors are named as in GET /organizations/{id}/activity (lib/actors.ts
+        brandFeedActors, D-032 F2/F3, D-036 R-2/P-4; see CampaignActivityEntry.actor): admin-capacity rows and
+        platform staff who are not members of the organization appear as "Platform team" without an id;
+        system rows name no person; organization members (and members of agency-linked organizations) by
+        account display name; anyone else by public creator profile name, else handle, else "Creator".
+        Never includes IP addresses or user agents. Cursor pagination; unknown query
         parameters return 400. Requires analytics:read (brand_owner, brand_admin, brand_analyst,
         agency_owner, agency_manager, and delegated agency owners/managers; D-035): brand_moderator and
         brand_member get 403 PERMISSION_DENIED.
@@ -2669,8 +2687,11 @@ paths:
       description: |
         C2/C4: PENDING_REVIEW -> APPROVED (reviewedAt set, reviewNote = the reason). When the funding
         gate does not report simulated funding covering the requested budget (always in production), the
-        campaign moves on to FUNDING_REQUIRED in the same transaction (a system transition, so version
-        increases by 2). The organization's brand_owner, brand_admin and agency_owner members get a
+        campaign moves on APPROVED -> FUNDING_REQUIRED (C4) in the same transaction, so version increases by
+        2. FUNDING_REQUIRED is entered from APPROVED only; CAMPAIGN_TRANSITIONS has no direct PENDING_REVIEW
+        -> FUNDING_REQUIRED edge. The C4 step is a system transition (P-6): audited campaign.funding_required
+        with actorType system and no actor user, the approving reviewer in metadata.initiatedByUserId and
+        metadata.causedByAction = campaign.approved. The organization's brand_owner, brand_admin and agency_owner members get a
         campaign_review_decision notification. Guards, in order: ADMIN_APPROVALS_ENABLED env gate (off: 403
         FEATURE_DISABLED, before authentication); admin:campaigns:review (401 AUTH_REQUIRED / 403
         PERMISSION_DENIED); password re-entry within REAUTH_WINDOW_SECONDS (default 600 s) via POST
@@ -3036,7 +3057,10 @@ paths:
       summary: Accept an application (creates the membership)
       description: |
         STATE_MACHINES §2 A2. Requires campaign:applications:review in the campaign's organization (404 for
-        non-members and unknown ids, 403 PERMISSION_DENIED for members without it). Inside one transaction
+        non-members and unknown ids, 403 PERMISSION_DENIED for members without it). A reviewer never decides
+        their own application (P-2): when the caller is the applicant, 403 PERMISSION_DENIED with
+        details.reason = "reviewer_is_applicant", checked after authorization and before anything is read
+        under the lock or written; another authorized reviewer must decide. Inside one transaction
         under a row lock on the campaign: the application must still be PENDING (409 CONFLICT,
         details.status) and expectedVersion must equal its version (409 CONFLICT, details.currentVersion);
         then every MS §17 join check is re-run for the applicant and the ACTIVE membership is created
@@ -3067,7 +3091,7 @@ paths:
                       data: {$ref: "#/components/schemas/Application"}
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (malformed id or invalid body).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, or PERMISSION_DENIED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, or PERMISSION_DENIED (no campaign:applications:review, or details.reason = reviewer_is_applicant)."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND (unknown application, deleted campaign, or no access to the organization)."}
         "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (not PENDING: details.status; stale expectedVersion: details.currentVersion; concurrent decision) or ALREADY_JOINED (the applicant is already an ACTIVE member)."}
         "422": {$ref: "#/components/responses/JoinBlocked", description: "The applicant fails a join check: CAMPAIGN_NOT_ACTIVE, CREATOR_NOT_ELIGIBLE (including removed), UNSUPPORTED_PLATFORM or SOCIAL_ACCOUNT_NOT_CONNECTED, with details.reason."}
@@ -3079,7 +3103,9 @@ paths:
       summary: Decline an application
       description: |
         STATE_MACHINES §2 A3. Same permission, PENDING and expectedVersion rules as accept (404 / 403 /
-        409 CONFLICT with details.status or details.currentVersion). reason (optional) is stored as
+        409 CONFLICT with details.status or details.currentVersion), including the P-2 rule: a reviewer who is
+        the applicant gets 403 PERMISSION_DENIED with details.reason = "reviewer_is_applicant" and nothing is
+        written. reason (optional) is stored as
         declineReason and returned to the applicant. The applicant is notified (application_declined).
         Audited.
       tags: [Applications]
@@ -3106,7 +3132,7 @@ paths:
                       data: {$ref: "#/components/schemas/Application"}
         "400": {$ref: "#/components/responses/BadRequest", description: VALIDATION_FAILED (malformed id or invalid body).}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, or PERMISSION_DENIED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED, or PERMISSION_DENIED (no campaign:applications:review, or details.reason = reviewer_is_applicant)."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND (unknown application, deleted campaign, or no access to the organization)."}
         "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (not PENDING: details.status; stale expectedVersion: details.currentVersion; concurrent decision)."}
   /applications/{id}/withdraw:
@@ -3490,6 +3516,42 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid or unknown query parameter, undecodable cursor)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED.}
+  /creators/me/invitations:
+    get:
+      operationId: campaignInvitationsListMine
+      summary: List the caller's pending invitations to private campaigns
+      description: |
+        Any signed-in user (R-1). Returns only the caller's own ASSIGNED invitations that are PENDING and
+        not past expiresAt, on a campaign that is not deleted, is PRIVATE and is in a state
+        POST /campaigns/{id}/join accepts (ACTIVE), newest first (createdAt, then id). LINK invitations are
+        never listed (they are bound to no one) and no token is ever returned. Each item carries its
+        campaign's discovery card, whose joinStatus/joinBlocker say whether the caller can join right now.
+        The creator accepts by joining (POST /campaigns/{id}/join, or POST /campaign-invitations/{token}/accept
+        with the invitation id) or declines with POST /campaign-invitations/{token}/decline. Unknown query
+        parameters return 400. Routed by the bookmark router, which is mounted before the creator profile
+        router.
+      tags: [Creators]
+      x-clipx-phase: 2
+      x-clipx-status: specified
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CampaignInvitationCursor"
+      responses:
+        "200":
+          description: Pending invitations with campaign cards (meta.pagination).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: "#/components/schemas/CreatorInvitation"}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid or unknown query parameter; a cursor that does not decode or does not name one of the caller's own ASSIGNED invitations: details.fields.cursor)."}
+        "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
+        "403": {$ref: "#/components/responses/Forbidden", description: ACCOUNT_SUSPENDED.}
 
   # ---------------------------------------------------------------- Campaign categories and simulated platform connections (Phase 2, MS §10.2, D-023)
   /campaign-categories:
@@ -3525,8 +3587,9 @@ paths:
       summary: List the caller's simulated platform connections
       description: |
         Local/test simulation only (D-023). The whole /sandbox/platform-connections router answers 404
-        NOT_FOUND unless the env gate SANDBOX_PLATFORM_CONNECTIONS_ENABLED (refused at boot in production)
-        and the runtime flag `sandbox.platform_connections` are both on; then creator-only. Ordered by
+        NOT_FOUND unless the env gate SANDBOX_PLATFORM_CONNECTIONS_ENABLED (local and test only: config
+        refuses it at boot with APP_ENV dev, staging or production, and the app treats it as off outside
+        local/test, P-3) and the runtime flag `sandbox.platform_connections` are both on; then creator-only. Ordered by
         platform.
       tags: [Sandbox]
       x-clipx-phase: 2
@@ -3922,9 +3985,12 @@ paths:
         Requires the `creator` platform role. At least one field (else 400 VALIDATION_FAILED, details.fields._);
         unknown keys are rejected. Each list given replaces the stored list (de-duplicated); omitted lists are
         kept. platforms accepts only the platforms enabled for launch (YOUTUBE, INSTAGRAM). categories are
-        campaign category slugs that must exist and be active (else 400 VALIDATION_FAILED,
-        details.fields.categories names the unknown slugs). Audited (creator.preferences_updated) when
-        something changes or preferences are saved for the first time.
+        campaign category slugs (R-5): a slug already stored on the caller's preferences stays valid even if
+        an administrator has since deactivated its category (the screen re-sends it; it is kept, not
+        dropped), while a newly added slug must exist and be active (else 400 VALIDATION_FAILED,
+        details.fields.categories = "Unknown category: <slugs>", naming the unknown or inactive new slugs).
+        Audited (creator.preferences_updated) when something changes or preferences are saved for the first
+        time.
       tags: [Creators]
       x-clipx-phase: 2
       x-clipx-status: specified
@@ -3947,7 +4013,7 @@ paths:
                   - type: object
                     properties:
                       data: {$ref: "#/components/schemas/CreatorPreferences"}
-        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid or unknown fields, empty body, unknown or inactive category slugs)."}
+        "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED (invalid or unknown fields, empty body, newly added category slugs that are unknown or inactive)."}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED (no creator platform role) or ACCOUNT_SUSPENDED."}
   /creators/me/onboarding:
@@ -3961,7 +4027,7 @@ paths:
         (step 1: name, two-letter country and a terms acceptance on record; step 2: handle and display
         name; step 4: at least one category, platform or content type), so clearing data re-opens a step.
         Step 3 has status `available_later`, or `simulated` (and completed) when a sandbox platform
-        connection is active (D-023; only when SANDBOX_PLATFORM_CONNECTIONS_ENABLED and the
+        connection is active (D-023; only when SANDBOX_PLATFORM_CONNECTIONS_ENABLED, local/test only, and the
         sandbox.platform_connections flag are on). canFinish is true when steps 1, 2 and 4 are completed.
       tags: [Creators]
       x-clipx-phase: 2
@@ -3999,8 +4065,9 @@ paths:
         * 3 social_accounts (OnboardingSocialStepData): nothing is collected before Phase 3; the step is
           skipped.
         * 4 preferences (OnboardingPreferencesStepData): after merging with stored preferences at least one
-          category, platform or content type must be selected (else 400, details.fields.categories); unknown
-          category slugs return 400.
+          category, platform or content type must be selected (else 400, details.fields.categories); category
+          slugs follow PATCH /creators/me/preferences (already stored slugs stay valid after their category
+          is deactivated; newly added unknown or inactive slugs return 400).
         * 5 recommendations (OnboardingRecommendationsStepData): empty object.
         On success the onboarding pointer moves to step + 1 (never backwards, also under concurrent
         submissions) and creator.onboarding_step_completed is audited. Completing a step does not finish
@@ -4489,8 +4556,15 @@ paths:
         and application events (entityType starting with "campaign", or "application"), never member or
         settings events.
         before/after/metadata snapshots are included only for direct members holding org:update (owners and
-        admins); IP address and user agent are never returned. Actions by platform staff who are not members
-        of the organization are shown as actor {userId: null, displayName: "Platform team"}. A cursor that is
+        admins); IP address and user agent are never returned. Actor naming (lib/actors.ts brandFeedActors,
+        D-032 F2/F3, D-036 R-2/P-4; the raw actor stays in the restricted audit trail), in order: no user on
+        the row, or actorType system (an automatic step, even when a user caused it): actor null; actorType
+        admin: always {userId: null, displayName: "Platform team"}, also after the person lost the staff role
+        or joined the organization; current platform staff who are not members of the organization: "Platform
+        team" the same way; members of the organization and members of an organization linked to it by an
+        agency relationship (either side, any status): their account display name; anyone else (creators
+        joining, leaving, applying; former members): the public creator profile display name, else the
+        handle, else "Creator", never the private account name. A cursor that is
         not an id from this feed returns 400 VALIDATION_FAILED (details.fields.cursor). Unknown query keys
         return 400.
       tags: [Organizations]
@@ -5093,7 +5167,9 @@ paths:
 
         Bytes go to local private storage before the malware scan. No scanner is configured, so scanStatus is
         `pending` and the file is never served (see GET /files/{id}/content); only local/test environments with
-        UPLOADS_DEV_SCAN_AUTOCLEAN (refused in production) mark files `clean` without scanning. No
+        UPLOADS_DEV_SCAN_AUTOCLEAN (local and test only: config refuses it at boot with APP_ENV dev, staging
+        or production, and the app treats it as off outside local/test, P-3) mark files `clean` without
+        scanning. No
         Idempotency-Key support: a retry stores a second file. Audited (file.uploaded).
       tags: [Files]
       x-clipx-phase: 2
@@ -5516,10 +5592,14 @@ paths:
       operationId: supportTicketsReply
       summary: Reply to one of the caller's tickets
       description: |
-        Requires a verified email (403 EMAIL_NOT_VERIFIED, checked before the ticket lookup). A reply moves
-        PENDING_USER or RESOLVED (and OPEN) to OPEN and clears resolvedAt; an ESCALATED ticket stays ESCALATED.
-        A CLOSED ticket returns 409 CONFLICT (details.status = "CLOSED"; open a new ticket instead). version
-        increases by 1 on every reply. Attachment rules as for ticket creation (400 / 422 UPLOAD_REJECTED).
+        Requires a verified email (403 EMAIL_NOT_VERIFIED, checked before the ticket lookup). The ticket row
+        is locked (SELECT ... FOR UPDATE) and re-read inside the transaction (R-6), so the reply sees the
+        latest committed status: a concurrent close or escalation either finished first or waits. A reply
+        moves PENDING_USER or RESOLVED (and OPEN) to OPEN and clears resolvedAt; an ESCALATED ticket stays
+        ESCALATED. A CLOSED ticket returns 409 CONFLICT (details.status = "CLOSED"; open a new ticket instead)
+        and nothing is written (no message, status change or audit row). version increases by 1 on every
+        reply; the status/version update is guarded on the values read under the lock (a miss is 409
+        CONFLICT, reload and retry). Attachment rules as for ticket creation (400 / 422 UPLOAD_REJECTED).
         Optional Idempotency-Key: a replay with the same key and body returns the stored 201 data with
         `Idempotent-Replayed: true`; a different body returns 409 IDEMPOTENCY_CONFLICT. Audited
         (support_ticket.requester_replied). Staff are not notified.
@@ -5551,7 +5631,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
         "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, ACCOUNT_SUSPENDED or EMAIL_NOT_VERIFIED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown, malformed or another user's ticket."}
-        "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (ticket is CLOSED; details.status) or IDEMPOTENCY_CONFLICT."}
+        "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (ticket is CLOSED, nothing written: details.status; or the ticket changed concurrently) or IDEMPOTENCY_CONFLICT."}
         "422": {$ref: "#/components/responses/Unprocessable", description: "UPLOAD_REJECTED: the attachment is not scan-clean (details.scanStatus)."}
   /support/tickets/{id}/close:
     parameters:
@@ -5768,15 +5848,19 @@ paths:
       operationId: adminSupportTicketsList
       summary: Support queue
       description: |
-        Requires admin:support:tickets (support_agent, platform_admin, super_admin); this check runs for every
-        path under /admin/support, so non-staff get 403 PERMISSION_DENIED even for unknown sub-paths. All
-        tickets, oldest first (createdAt, then id, ascending: FIFO work order), filterable by status, category
-        and assignee. `cursor` must be an existing ticket id (else 400 VALIDATION_FAILED,
-        details.fields.cursor = "Invalid"). No re-authentication or verified email required.
+        Requires admin:support:read (support_agent, risk_reviewer, super_admin; PERMISSIONS_MATRIX §4.2, P-1);
+        this check runs for every path under /admin/support, so anyone without it (platform_admin included)
+        gets 403 PERMISSION_DENIED even for unknown sub-paths. Replies, internal notes, status changes and
+        assignment additionally require admin:support:tickets (support_agent, super_admin), so a risk_reviewer
+        can read the queue, tickets and attachments but not work them. Staff ticket views mask the
+        requester's email (TicketStaffView). All tickets, oldest first (createdAt, then id, ascending: FIFO
+        work order), filterable by status, category and assignee. `cursor` must be an existing ticket id
+        (else 400 VALIDATION_FAILED, details.fields.cursor = "Invalid"). No re-authentication or verified
+        email required.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read"
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/TicketCursor"
@@ -5805,7 +5889,7 @@ paths:
                         items: {$ref: "#/components/schemas/TicketStaffView"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: invalid limit, status, category, assignee or cursor, an unknown cursor, or an unknown query key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (no admin:support:tickets) or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (no admin:support:read) or ACCOUNT_SUSPENDED."}
   /admin/support/tickets/{id}:
     parameters:
       - $ref: "#/components/parameters/TicketIdPath"
@@ -5814,12 +5898,13 @@ paths:
       summary: Get a ticket with all messages and resolution history
       description: |
         Includes internal notes, author ids and names, and the administrative resolution history from the audit
-        log (staff view and download records excluded). At most 500 messages, oldest first. The read itself is
-        audited (support_ticket.viewed_by_staff). Unknown or malformed ids return 404 NOT_FOUND.
+        log (staff view and download records excluded). At most 500 messages, oldest first. The requester's
+        email is masked. Requires admin:support:read (support_agent, risk_reviewer, super_admin). The read
+        itself is audited (support_ticket.viewed_by_staff). Unknown or malformed ids return 404 NOT_FOUND.
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read"
       responses:
         "200":
           description: Staff ticket detail.
@@ -5832,7 +5917,7 @@ paths:
                     properties:
                       data: {$ref: "#/components/schemas/TicketStaffDetail"}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (no admin:support:read) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
   /admin/support/tickets/{id}/messages:
     parameters:
@@ -5841,19 +5926,24 @@ paths:
       operationId: adminSupportTicketsMessage
       summary: Reply to the requester or add an internal note
       description: |
-        isInternal=false (default) is a public reply: refused on a CLOSED ticket with 409 CONFLICT
-        (details.status = "CLOSED") and it notifies the requester (support_ticket_update). isInternal=true is an
-        internal note: allowed on any status, never shown to or notified to the requester. Neither changes the
-        ticket status or version (updatedAt changes). attachmentFileId must be the staff member's own,
-        non-deleted (400 VALIDATION_FAILED, details.fields.attachmentFileId), scan-clean (422 UPLOAD_REJECTED)
-        file. The ticket is looked up (404) before the body is validated. Optional Idempotency-Key: replay
-        returns the stored 201 data with `Idempotent-Replayed: true`; a different body returns 409
-        IDEMPOTENCY_CONFLICT. Audited (support_ticket.staff_replied or support_ticket.internal_note_added;
-        message bodies are not copied into audit metadata).
+        Requires admin:support:read and admin:support:tickets (support_agent, super_admin; a risk_reviewer
+        gets 403 PERMISSION_DENIED, checked before the ticket lookup). isInternal=false (default) is a public
+        reply: it notifies the requester (support_ticket_update). isInternal=true is an internal note: allowed
+        on any status, never shown to or notified to the requester. The ticket row is locked (SELECT ... FOR
+        UPDATE) and re-read inside the transaction (R-6), so a public reply cannot land on a ticket closed
+        meanwhile: on a CLOSED ticket it returns 409 CONFLICT (details.status = "CLOSED") and writes nothing
+        (no message, audit row or notification). Neither kind changes the ticket status or version
+        (updatedAt changes); if the ticket changed between the locked read and the guarded update, 409
+        CONFLICT (reload and retry). attachmentFileId must be the staff member's own, non-deleted (400
+        VALIDATION_FAILED, details.fields.attachmentFileId), scan-clean (422 UPLOAD_REJECTED) file. The ticket
+        is looked up (404) before the body is validated. Optional Idempotency-Key: replay returns the stored
+        201 data with `Idempotent-Replayed: true`; a different body returns 409 IDEMPOTENCY_CONFLICT. Audited
+        (support_ticket.staff_replied or support_ticket.internal_note_added; message bodies are not copied
+        into audit metadata).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read and admin:support:tickets"
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
         - $ref: "#/components/parameters/IdempotencyKeyOptional"
@@ -5877,9 +5967,9 @@ paths:
                       data: {$ref: "#/components/schemas/TicketStaffDetail"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape, attachment not found or not the caller's (details.fields.attachmentFileId), malformed Idempotency-Key."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED (no admin:support:read or admin:support:tickets) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
-        "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (public reply on a CLOSED ticket; details.status) or IDEMPOTENCY_CONFLICT."}
+        "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT (public reply on a CLOSED ticket, nothing written: details.status; or the ticket changed concurrently) or IDEMPOTENCY_CONFLICT."}
         "422": {$ref: "#/components/responses/Unprocessable", description: "UPLOAD_REJECTED: the attachment is not scan-clean (details.scanStatus)."}
   /admin/support/tickets/{id}/status:
     parameters:
@@ -5888,8 +5978,9 @@ paths:
       operationId: adminSupportTicketsStatus
       summary: Change a ticket's status (optimistic concurrency)
       description: |
-        Staff may set PENDING_USER, ESCALATED, RESOLVED or CLOSED (OPEN is entered only by creation or a requester
-        reply). expectedVersion must equal the ticket's version, else 409 CONFLICT with details.currentVersion
+        Requires admin:support:read and admin:support:tickets (support_agent, super_admin; a risk_reviewer
+        gets 403 PERMISSION_DENIED). Staff may set PENDING_USER, ESCALATED, RESOLVED or CLOSED (OPEN is entered
+        only by creation or a requester reply). expectedVersion must equal the ticket's version, else 409 CONFLICT with details.currentVersion
         (this endpoint uses CONFLICT, not VERSION_CONFLICT). The transition must be allowed by
         TICKET_TRANSITIONS (same-status changes and anything from CLOSED are refused), else 409 CONFLICT with
         details {from, to}; a concurrent change is also 409 CONFLICT. RESOLVED sets resolvedAt to now, CLOSED
@@ -5901,7 +5992,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read and admin:support:tickets"
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
@@ -5922,7 +6013,7 @@ paths:
                       data: {$ref: "#/components/schemas/TicketStaffView"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape (status not a staff status, expectedVersion not an integer 1-2147483647, missing or blank reason: details.fields.reason, unknown key)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED (no admin:support:read or admin:support:tickets) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
         "409": {$ref: "#/components/responses/Conflict", description: "CONFLICT: stale expectedVersion (details.currentVersion), transition not allowed (details.from, details.to), or a concurrent change."}
   /admin/support/tickets/{id}/assign:
@@ -5932,8 +6023,10 @@ paths:
       operationId: adminSupportTicketsAssign
       summary: Assign or unassign a ticket
       description: |
-        assigneeUserId must be an active user holding admin:support:tickets through an unrevoked platform role
-        (else 400 VALIDATION_FAILED, details.fields.assigneeUserId); null unassigns. Allowed on any status. A
+        Requires admin:support:read and admin:support:tickets (support_agent, super_admin; a risk_reviewer
+        gets 403 PERMISSION_DENIED). assigneeUserId must be an active user holding admin:support:tickets
+        through an unrevoked platform role (else 400 VALIDATION_FAILED, details.fields.assigneeUserId); null
+        unassigns. Allowed on any status. A
         reason is always required (MS §38, D-035; missing or blank: 400 VALIDATION_FAILED,
         details.fields.reason). Setting the current assignee again returns 200 unchanged (nothing audited);
         otherwise version increases by 1 and the change is audited (support_ticket.assigned; the trimmed
@@ -5941,7 +6034,7 @@ paths:
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read and admin:support:tickets"
       parameters:
         - $ref: "#/components/parameters/CsrfHeader"
       requestBody:
@@ -5962,7 +6055,7 @@ paths:
                       data: {$ref: "#/components/schemas/TicketStaffView"}
         "400": {$ref: "#/components/responses/BadRequest", description: "VALIDATION_FAILED: body shape (missing or blank reason: details.fields.reason) or the assignee is not active support staff (details.fields.assigneeUserId)."}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "CSRF_INVALID, PERMISSION_DENIED (no admin:support:read or admin:support:tickets) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: unknown or malformed ticket id."}
   /admin/support/tickets/{id}/messages/{messageId}/attachment:
     parameters:
@@ -5975,15 +6068,16 @@ paths:
         Any message of the ticket, internal notes included. Unknown or malformed ids, a message without an
         attachment and a deleted file return 404 NOT_FOUND. Only scan-clean files are served (422
         UPLOAD_REJECTED with details.scanStatus otherwise); a served download is audited
-        (support_ticket.attachment_downloaded_by_staff).
+        (support_ticket.attachment_downloaded_by_staff). Requires admin:support:read (support_agent,
+        risk_reviewer, super_admin).
       tags: [Admin]
       x-clipx-phase: 2
       x-clipx-status: specified
-      x-clipx-permission: "admin:support:tickets"
+      x-clipx-permission: "admin:support:read"
       responses:
         "200": {$ref: "#/components/responses/FileContent"}
         "401": {$ref: "#/components/responses/Unauthorized", description: AUTH_REQUIRED.}
-        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED or ACCOUNT_SUSPENDED."}
+        "403": {$ref: "#/components/responses/Forbidden", description: "PERMISSION_DENIED (no admin:support:read) or ACCOUNT_SUSPENDED."}
         "404": {$ref: "#/components/responses/NotFound", description: "NOT_FOUND: ticket, message or attachment not found."}
         "422": {$ref: "#/components/responses/Unprocessable", description: "UPLOAD_REJECTED: the file is not scan-clean (details.scanStatus)."}
 
@@ -6653,7 +6747,14 @@ components:
       pattern: "^[A-Za-z0-9_-]{8,100}$"
     Money:
       type: string
-      description: Integer amount in minor units (paise for INR) as a decimal string (D-012, MS §35). Never a float.
+      description: |
+        Integer amount in minor units (paise for INR) as a decimal string (D-012, MS §35). Never a float.
+        As input (PATCH /campaigns/{id} requestedRewardBudgetMinor and reward rule amounts, the discovery
+        minBudgetMinor/maxBudgetMinor filters) it must match ^-?(0|[1-9][0-9]{0,18})$ and fit a signed 64-bit
+        integer; amounts that must be positive (budget, reward rule amounts) must also be greater than 0. A
+        value that fails any of these (e.g. "1.5", "abc", "1e3", " 1", out of int64 range, or "0" / "-1"
+        where a positive amount is required) returns 400 VALIDATION_FAILED with details.fields naming the
+        field, never a 500 (R-9).
       pattern: "^-?[0-9]+$"
       examples: ["5000000"]
     Currency:
@@ -6968,6 +7069,7 @@ components:
         - "admin:users:read"
         - "admin:users:suspend"
         - "admin:orgs:read"
+        - "admin:support:read"
         - "admin:support:tickets"
         - "admin:audit:read"
         - "admin:flags:manage"
@@ -7787,8 +7889,16 @@ components:
           type: object
           required: [userId, displayName, type]
           description: |
-            System actions: userId and displayName null, type the stored actor type. Platform staff who are not
-            members of the organization: userId null, displayName "Platform team", type "staff".
+            Brand-facing actor (lib/actors.ts brandFeedActors, same rules as OrganizationActivityItem.actor):
+            * No user on the row, or actorType system (an automatic step; no person is named even when a user
+              caused it): userId and displayName null, type the stored actor type.
+            * actorType admin (always, also for former staff), or current platform staff who are not members
+              of the organization: userId null, displayName "Platform team", type "staff".
+            * Members of the organization, and members of an organization linked to it by an agency
+              relationship (either side, any status): userId, their account display name, type the stored
+              actor type.
+            * Anyone else: userId, the public creator profile display name, else the handle, else "Creator"
+              (never the private account name), type the stored actor type.
           properties:
             userId: {type: [string, "null"], format: uuid}
             displayName: {type: [string, "null"]}
@@ -8263,6 +8373,20 @@ components:
       properties:
         savedAt: {$ref: "#/components/schemas/Timestamp"}
         campaign: {$ref: "#/components/schemas/CampaignCard"}
+    CreatorInvitation:
+      type: object
+      description: |
+        GET /creators/me/invitations item (CreatorInvitationDto, R-1): one of the caller's own ASSIGNED
+        invitations that is still PENDING and unexpired, with the discovery card of its private, joinable
+        campaign. Never carries a token.
+      required: [id, type, status, expiresAt, createdAt, campaign]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        type: {type: string, const: ASSIGNED}
+        status: {type: string, const: PENDING}
+        expiresAt: {$ref: "#/components/schemas/Timestamp"}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        campaign: {$ref: "#/components/schemas/CampaignCard"}
     CampaignCategory:
       type: object
       required: [id, slug, name, sortOrder, isActive]
@@ -8488,7 +8612,7 @@ components:
           items: {type: string, enum: [YOUTUBE, INSTAGRAM]}
         categories:
           type: array
-          description: Slugs of existing, active campaign categories (trimmed).
+          description: Campaign category slugs (trimmed). Newly added slugs must exist and be active; slugs already stored on the caller's preferences stay valid after their category is deactivated (R-5).
           maxItems: 20
           items: {type: string, minLength: 1, maxLength: 60}
         languages: {$ref: "#/components/schemas/CreatorTagList"}
@@ -8966,7 +9090,15 @@ components:
         entityId: {type: [string, "null"]}
         actorType: {type: string, description: "user, system or admin."}
         actor:
-          description: null for system actions; platform staff who are not members appear as {userId null, displayName "Platform team"}.
+          description: |
+            Brand-facing actor (lib/actors.ts brandFeedActors, D-032 F2/F3, D-036 R-2/P-4):
+            * null when the row has no user or actorType is system (no person is named for an automatic step).
+            * {userId: null, displayName: "Platform team"} for every actorType admin row (also for former
+              staff) and for current platform staff who are not members of the organization.
+            * Members of the organization, and members of an organization linked to it by an agency
+              relationship (either side, any status): userId and their account display name.
+            * Anyone else: userId and the public creator profile display name, else the handle, else
+              "Creator" (never the private account name).
           oneOf:
             - type: object
               required: [userId, displayName]
@@ -9311,11 +9443,18 @@ components:
             requester:
               oneOf:
                 - type: object
-                  required: [id, displayName, email]
+                  required: [id, displayName, email, emailMasked]
                   properties:
                     id: {$ref: "#/components/schemas/Id"}
                     displayName: {type: string}
-                    email: {type: string}
+                    email:
+                      type: string
+                      description: |
+                        Masked for every staff role (P-1, PERMISSIONS_MATRIX §4.2: support sees masked PII only):
+                        the first character of the address, "***", then "@" and the full domain, e.g.
+                        "a***@example.com" (split at the last "@"); "***" if the address has no usable "@".
+                        The full address is never returned.
+                    emailMasked: {type: boolean, const: true, description: Always true; the email above is masked.}
                 - type: "null"
             assignee:
               oneOf:
