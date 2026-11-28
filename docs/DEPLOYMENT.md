@@ -103,7 +103,7 @@ Plan for 1k / 10k / 100k / 1M creators is a Phase 4 deliverable; capacity is est
 
 ## Production boot refusals (summary)
 
-The API exits before listening when, in production: simulated funding or simulated platform-connection rows exist (criterion 22); the server encoding is not UTF-8; `TRUST_PROXY` / `CLIENT_IP_TOPOLOGY_VERIFIED` are not set (below); or a simulation switch, uploads or admin approvals are enabled (config refuses them).
+The API exits before listening when, in production: simulated funding or simulated platform-connection rows exist (criterion 22); the server encoding is not UTF-8; `TRUST_PROXY` / `CLIENT_IP_TOPOLOGY_VERIFIED` are not set (below); or a simulation switch, uploads or admin approvals are enabled (config refuses them). `SANDBOX_PLATFORM_CONNECTIONS_ENABLED` and `UPLOADS_DEV_SCAN_AUTOCLEAN` are local/test only: config refuses them in dev and staging too (D-023, D-025, D-037 P-3); simulated funding stays allowed in staging (D-022).
 
 ## Client IP derivation: production gate (D-019)
 

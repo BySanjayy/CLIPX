@@ -8,7 +8,7 @@
 
 | Topic | Rule | Source |
 |---|---|---|
-| Enforcement | One server-side `transition(entity, to, ctx)` per machine. It loads the row `FOR UPDATE` (or checks `version`), checks the allowed-transition table below, evaluates the guard, then writes state + side effects **in one DB transaction**. A DB trigger re-checks allowed `(from,to)` pairs for financial/lifecycle machines | MS §16, §29 |
+| Enforcement | One server-side `transition(entity, to, ctx)` per machine. It loads the row `FOR UPDATE` (or checks `version`), checks the allowed-transition table below, evaluates the guard, then writes state + side effects **in one DB transaction**. A DB trigger re-checks allowed `(from,to)` pairs for financial/lifecycle machines. **Phase 2 status (D-037 P-7):** enforcement is in the application only (guarded updates with version/status, row locks); no trigger exists. MS §16 and §29 do not mention a trigger, so this row is a proposal; adding one is an open user decision | MS §16, §29 |
 | Illegal transition | 409 with domain code (`INVALID_SUBMISSION_TRANSITION` from MS §39; for other machines `INVALID_<ENTITY>_TRANSITION` — proposed) | MS §39 |
 | Concurrency | Client actions send `expectedVersion`; mismatch → 409 (`CAMPAIGN_VERSION_CONFLICT` for campaigns) | MS §16, §36 |
 | Audit | Every transition writes `audit_logs` (actor, from, to, reason, request id). Submissions also write `submission_status_history` | MS §16, §20 |
@@ -31,13 +31,13 @@ Terminal: `ARCHIVED`. Effectively final (only → ARCHIVED): `COMPLETED`, `CANCE
 | C1 | DRAFT | PENDING_REVIEW | `POST /campaigns/:id/submit-for-review` | BO, BA | All builder steps valid; single reward model (BR-202); budget ≥ min (BR-205); rights/policy/terms acceptances recorded (BR-207) | audit; outbox `campaign.pending_review` → notify admins | S |
 | C2 | PENDING_REVIEW | APPROVED | `POST /admin/campaigns/:id/approve` | PA | Reviewer not a member of the campaign's org (P) | audit with reason; outbox | S |
 | C3 | PENDING_REVIEW | REJECTED | `POST /admin/campaigns/:id/reject` | PA | Reason required (MS §38) | audit; outbox → notify brand | S |
-| C4 | APPROVED | FUNDING_REQUIRED | automatic after C2 when confirmed funding < required reward budget | SYS | Funding not confirmed | outbox → notify brand to fund | S |
+| C4 | APPROVED | FUNDING_REQUIRED | automatic after C2 when confirmed funding < required reward budget | SYS | Funding not confirmed | outbox → notify brand to fund; audited as SYS (`actorUserId` null) with `metadata.initiatedByUserId` = the approving reviewer and `causedByAction` `campaign.approved` (D-037 P-6) | S |
 | C5 | APPROVED | SCHEDULED | `POST /campaigns/:id/publish` or `/schedule` | BO, BA | Funding already confirmed (skip FUNDING_REQUIRED) | as C6 | P (SM-C1) |
 | C6 | FUNDING_REQUIRED | SCHEDULED | `publish`/`schedule` after `CAMPAIGN_FUNDING_CONFIRMED` posted | BO, BA | Confirmed funding ≥ reward budget; approval still valid; `starts_at` set | **Create immutable `campaign_rule_versions` row, set `active_rule_version_id`** (BR-208); audit; outbox | S |
 | C7 | SCHEDULED | ACTIVE | `campaign-scheduling` job when `starts_at ≤ now` | SYS | Funded + approved; not suspended; idempotent (BR-211) | outbox `campaign.active` → public discovery (if PUBLIC) | S |
 | C8 | ACTIVE | PAUSED | `POST /campaigns/:id/pause` | BO, BA | — | new submissions rejected unless rules allow (BR-212); notify members "Campaign paused" | S |
 | C9 | PAUSED | ACTIVE | `POST /campaigns/:id/resume` | BO, BA | `ends_at` not passed; budget not exhausted (P) | outbox | S |
-| C10 | ACTIVE | SUBMISSIONS_CLOSED | `POST /campaigns/:id/close-submissions` **or** `campaign-expiration` job at submission deadline / `ends_at` | BO, BA, SYS | — | No new submissions/joins; existing obligations kept (BR-214); notify "Campaign ending" (P) | S |
+| C10 | ACTIVE | SUBMISSIONS_CLOSED | `POST /campaigns/:id/close-submissions` **or** `campaign-expiration` job at submission deadline / `ends_at` | BO, BA, SYS | — | No new submissions/joins; existing obligations kept (BR-214); notify "Campaign ending" to ACTIVE members, also when the job closes (D-037 R-8; dedupe `campaign_ending:<id>:v<version>`) | S |
 | C11 | PAUSED | SUBMISSIONS_CLOSED | close-submissions or deadline passes while paused | BO, BA, SYS | — | as C10 | P |
 | C12 | SUBMISSIONS_CLOSED | SETTLING | `POST /campaigns/:id/end` or job when every tracking window has ended | BO, BA, SYS | No submission still in its tracking window, or brand ends early per rules (SM-C2) | Final tracking reads queued; final settlement rounds scheduled | P (trigger) |
 | C13 | SETTLING | COMPLETED | job after final round + holds | SYS | `reserved = 0`; every earning record AVAILABLE/REVERSED/NOT_ELIGIBLE; no open holds, disputes, fraud cases (BR-214) | `CAMPAIGN_UNALLOCATED` remainder becomes refundable → `refund-processing` (P4); outbox → notify "Campaign completed" | S |
@@ -47,7 +47,7 @@ Terminal: `ARCHIVED`. Effectively final (only → ARCHIVED): `COMPLETED`, `CANCE
 | C17 | PENDING_REVIEW…SETTLING (any non-terminal except DRAFT) | SUSPENDED | `POST /admin/campaigns/:id/suspend` | PA, RR (P) | Reason required | Joins/submissions/new commitments blocked; settlements paused (P); financial records preserved (BR-216) | S |
 | C18 | SUSPENDED | previous state | admin reinstate | PA | Investigation resolved | outbox | P (SM-C4; no endpoint in MS §38) |
 | C19 | SUSPENDED | CANCELLED | admin decision | PA (+FA for refunds) | as C16 | as C16 | P |
-| C20 | REJECTED | DRAFT | brand edits to resubmit | BO, BA | — | — | P (SM-C5) |
+| C20 | REJECTED | DRAFT | brand edits to resubmit: a builder save, or adding/removing a campaign file (D-037 R-4); an unedited REJECTED campaign cannot be submitted | BO, BA | — | audit `campaign.returned_to_draft`, outbox `campaign.draft` | P (SM-C5) |
 | C21 | CANCELLED, REJECTED | ARCHIVED | archive | BO, BA, PA | No open obligations | — | P |
 | C22 | APPROVED, FUNDING_REQUIRED, SCHEDULED | PENDING_REVIEW | side effect of `POST /campaigns/:id/assets` or `DELETE /campaigns/:id/assets/:assetId` (not a brand action) | BO, BA, agency owner/manager (`campaign:update`) | A material asset change after approval (F5, D-033). Assets are locked (409 `ASSETS_LOCKED`) in PENDING_REVIEW and every live or final state | audit `campaign.approval_invalidated` (from, to, reason, requestId); outbox `campaign.pending_review`; review fields cleared | S (2026-11-28) |
 | — | DRAFT | (soft deleted) | `DELETE /campaigns/:id` | BO, BA | Never funded (BR-210) | `deleted_at` set | S (not a state) |
@@ -315,6 +315,21 @@ stateDiagram-v2
 `ACTIVE → LEFT` (`POST /campaigns/:id/leave`, CR) · `ACTIVE → REMOVED` (brand/admin, reason). Leaving does not cancel approved submissions' earnings (BR-212/214 analogue, P). Re-join reactivates the same row (unique membership, SM-A2).
 
 ---
+
+## 7a. Campaign invitation (implemented in Phase 2) — MS §17 · REQ-17.05
+
+Types: **LINK** (shared, multi-use; stays PENDING while uses remain) and **ASSIGNED** (one creator). Every transition writes an audit row (actor, before/after, from/to) and an outbox row `campaign_invitation.<state>` in the same transaction (D-037 R-7). System rows: actorType `system`, `actorUserId` null; when a person's action caused them, `metadata.initiatedByUserId` and `causedByAction`.
+
+| From | To | Trigger | Actor | Audit action | Outbox topic |
+|---|---|---|---|---|---|
+| — | PENDING | `POST /campaigns/:id/invitations` | BO, BA, agency (delegated) | `campaign.invitation_created` | `campaign_invitation.pending` |
+| PENDING (LINK) | PENDING (use count + 1) | join through the link | CR | `campaign.invitation_used` | `campaign_invitation.used` |
+| PENDING (ASSIGNED) | ACCEPTED | join (`POST /campaigns/:id/join`) or accept | CR (invitee) | `campaign.invitation_used` | `campaign_invitation.accepted` |
+| PENDING (ASSIGNED) | DECLINED | decline | CR (invitee) | `campaign.invitation_declined` | `campaign_invitation.declined` |
+| PENDING | REVOKED | `DELETE /campaigns/:id/invitations/:invitationId`, or the campaign leaves PRIVATE (system, initiated by the editor) | BO, BA, SYS | `campaign.invitation_revoked` | `campaign_invitation.revoked` |
+| PENDING | EXPIRED | `expires_at` passed: create-time sweep or the `campaign-invitation-expiry` job (row locks, `SKIP LOCKED`, idempotent) | SYS | `campaign.invitation_expired` | `campaign_invitation.expired` |
+
+Declining a LINK invitation is not a transition (the row stays PENDING for other creators); it is audited but writes no outbox row. ASSIGNED invitees find pending invitations at `GET /creators/me/invitations` and `/creator/invitations` (D-037 R-1).
 
 ## 8. User account **(proposed)** — MS §11, §38 · REQ-11.10, REQ-38.01
 

@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-28 (Session 7, Phase 2 final review D-036) |
+| Last updated | 2026-11-28 (Session 8, Phase 2 corrective batch D-037) |
 | Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
-| Current phase | **Phase 2 final review done (D-036): NOT READY for merge approval** until the proposed corrective batch R-1..R-10 is approved and done; on `feat/clipx-marketplace` |
-| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. Acceptance criteria re-assessed by the final review: 29 MET, 4 PARTIAL (8, 20, 21 from review findings R-1, R-7, R-8; 29 accessibility). |
+| Current phase | **Phase 2 corrective batch done (D-037); ready for a separate merge review** on `feat/clipx-marketplace` (P-7 and the listed choices await the user) |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-6 resolved, P-7 open (D-037). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (49 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
-| Uncommitted changes | None after the D-036 review-record commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (53 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
+| Uncommitted changes | None after the D-037 docs commit |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -20,11 +20,26 @@
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
 | 1 | Foundation, architecture, design system, core infrastructure | COMPLETE (closure-reviewed, tag `phase-1`) | Yes (2026-11-27) |
-| 2 | Core marketplace and user workflows | IMPLEMENTED, final review done (29/33 criteria MET, 4 PARTIAL; corrective batch proposed, D-036) | Yes (2026-11-27) |
+| 2 | Core marketplace and user workflows | IMPLEMENTED, final review corrections applied (32/33 criteria MET, 1 PARTIAL; D-037) | Yes (2026-11-27) |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-28, Session 6 after D-035, recorded from actual runs)
+## Latest test results (2026-11-28, Session 8 after D-037, recorded from actual runs)
+
+| Suite | Command | Result |
+|---|---|---|
+| Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** (9 m 46 s) |
+| Unit + integration | per package via turbo | **561 passed, 0 failed** (api 374, worker 39, web 36, contracts 30, utilities 22, database 20, config 16, auth 10, integrations 9, ui 5) |
+| E2E, full run | `pnpm test:e2e` with `DATABASE_URL` on a throwaway UTF-8 cluster (scratchpad, port 54331) | **69 passed, 1 failed** (11.0 min): the last spec's sign-in was refused after the run used 59 of 60 verifications and the per-IP login budget (D-019) |
+| E2E, re-run of that spec alone (fresh servers, same database) | `playwright test e2e/states.spec.ts` | **5 passed** (incl. the failed test) |
+| OpenAPI | parse + $ref/parameter/operationId check; drift test | 270 operations, 1,801 $refs resolve, no problems; drift 4/4 |
+| Formatting | `pnpm format:check` | pass |
+| Local dev database | `.local/pg` file times; not started | unchanged since 06:17; never opened by this session |
+| Not run | docker-compose, CI, Redis, S3, real email, load tests, external integrations, `pnpm audit`, Storybook build, any screen reader | — |
+
+Total: **630 automated tests passed** (561 + 69 in the full e2e run; the 70th passed on its own re-run).
+
+### Earlier results (2026-11-28, Session 6 after D-035)
 
 | Suite | Command | Result |
 |---|---|---|
@@ -58,7 +73,7 @@ Total automated tests: **515 passing, 0 failing** (454 + 61 e2e).
 
 ## Phase 2 acceptance criteria (after the closure audit, 2026-11-28)
 
-MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **29 MET, 4 PARTIAL, 0 NOT MET** after the final review (D-036): criterion 5 moved to MET after D-035; criteria 8, 20 and 21 moved to PARTIAL because of confirmed review findings R-1, R-7 and R-8.
+MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **32 MET, 1 PARTIAL, 0 NOT MET** after the corrective batch (D-037). History: criterion 5 MET after D-035; 8, 20 and 21 were PARTIAL after the final review (D-036) and are MET again with the D-037 evidence below.
 
 | # | Criterion | Verdict | Evidence / remaining gap |
 |---|---|---|---|
@@ -69,7 +84,7 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 5 | Role matrix | MET | role-matrix.integration.test.ts: 1,031 cells (63 org endpoints × 10 actors, 6 admin rows × 15 actors, 149-route isolation sweep) with the user's D-035 decisions as expectations; phase2-decisions.integration.test.ts (27) covers payload redaction, risk-reviewer suspension and reasons; permissions-decisions.spec.ts in the browser |
 | 6 | Tenant isolation / IDOR | MET | role-matrix isolation sweep: 149 org-B :id routes × owner A and A's agency → 404, B rows unchanged |
 | 7 | Agency scope | MET | creators-agency, role-matrix |
-| 8 | Private campaigns | **PARTIAL** | API: marketplace, security-review (F1, F12). Final review R-1: an ASSIGNED invitation has no path in the web (notification without link, email to /login, no invitations list) |
+| 8 | Private campaigns | MET | API: marketplace, security-review (F1, F12); R-1 fixed: review-fixes-b invitation list tests and e2e assigned-invitation journey (notification link, /creator/invitations, accept, others 404) |
 | 9 | Pre-activation visibility | MET | marketplace (by id, slug, rules, assets) |
 | 10 | Transition tables | MET | campaigns (exhaustive), marketplace-applications (terminal states); `end` FEATURE_DISABLED (D-031); C22 added (D-033) |
 | 11 | Activation guard | MET | campaigns, worker campaign-jobs |
@@ -81,8 +96,8 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 17 | Join checks | MET | marketplace-joining |
 | 18 | Application transitions | MET | marketplace-applications |
 | 19 | Idempotency on mutations | MET | campaigns (create, cancel), applications, creators-agency |
-| 20 | Audit rows | **PARTIAL** | audit-transitions.integration.test.ts covers lifecycle and admin actions with actor, before/after, from/to/reason, requestId. Final review R-7: invitation expiry (worker), revoke on leaving PRIVATE and the create-time expiry sweep write no audit row; invitation use, decline and revoke write no outbox event |
-| 21 | Notifications | **PARTIAL** | engagement; campaign_recommendation explicitly gated (notification-gating.integration.test.ts, gated-features.spec.ts). Final review R-8: deadline auto-close sends no `campaign_ending`; R-1: the invitation notification has no link |
+| 20 | Audit rows | MET | audit-transitions.integration.test.ts (lifecycle and admin actions); R-7 fixed: every campaign-invitation transition audited with an outbox row (review-fixes-b, worker expiry tests); P-6: system steps name their initiator |
+| 21 | Notifications | MET | engagement; campaign_recommendation gated; R-8 fixed: deadline auto-close notifies ACTIVE members once (worker tests); R-1: invitation notifications link to the campaign (e2e) |
 | 22 | Sandbox guards | MET | config, boot-checks (production refuses simulated rows), DB CHECKs |
 | 23 | Simulated labelling | MET | e2e label assertions on every interface showing simulated funding or connections; copy lint |
 | 24 | No ledger/payment tables | MET | database phase2 |
@@ -90,7 +105,7 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 26 | Discover behaviour | MET | creator-marketplace, states |
 | 27 | Uploads | MET | files (10 MB, signature, scan); presigned URLs changed by D-025 |
 | 28 | Responsive | MET | phase2-a11y (every screen at 9 widths; sticky summary; mobile bottom action) |
-| 29 | Accessibility | **PARTIAL** | Automated: axe light+dark on every screen, keyboard-only builder/drawer/join/apply/ticket, dialog focus trap and return, 44 px targets on 33 screens, reduced motion (keyboard-targets, phase2-a11y, buttons-motion). Final review (D-036): computed contrast of every used token pair; two failures (dark primary-button hover text 3.77:1; danger text on muted surfaces 4.21:1 dark, 4.41:1 light), not fixed (design sign-off). Missing: a real screen-reader pass of journeys 1-3 (NVDA, Narrator or VoiceOver; headings, landmarks, labels, errors, dialogs, toasts, status changes) and a human visual dark-theme review incl. hover, focus and disabled states |
+| 29 | Accessibility | **PARTIAL** | Automated: axe light+dark on every screen, keyboard-only builder/drawer/join/apply/ticket, dialog focus trap and return, 44 px targets on 33 screens, reduced motion (keyboard-targets, phase2-a11y, buttons-motion). R-10 (D-037): the computed failures are fixed and an automated contrast test covers every used token pair (new colour values need design sign-off). Missing: a real screen-reader pass of journeys 1-3 (NVDA, Narrator or VoiceOver; headings, landmarks, labels, errors, dialogs, toasts, status changes) and a human visual dark-theme review incl. hover, focus and disabled states |
 | 30 | Loading/empty/error states, no dead buttons | MET | states.spec (16 screens incl. retry and recovery), empty-states.spec (9 lists), buttons-motion.spec (24 screens) |
 | 31 | Gated features | MET | gated-features.spec (UI) + API tests |
 | 32 | Support internal notes / attachments | MET | engagement |
@@ -126,6 +141,28 @@ Confirmed = re-read in the code by the implementer; reported = reviewer finding 
 **Lower findings (reported; for the backlog):** admin support queue shows only the 50 oldest tickets; notifications and the requester's tickets stop at 50; staff can type replies on CLOSED tickets; "Review applications" shown to roles the API refuses; the simulated-funding button appears where the route is off; invitation status filter disagrees with the Expired badge; saved-campaign count disagrees with its list; OpenAPI JoinBlocked says `details.reason` is always present (APPLICATION_REQUIRED has none); `?ticket=` goes into API paths unencoded (no exploitable target found); stale marketing copy (withdrawals, "phase 2"); analysts and agencies see an empty status history (snapshots hidden); LINK-invitation decline writes an audit row on every call; apply/withdraw loops notify reviewers without a rate limit; GET /organizations/:id/campaigns does not check its cursor belongs to the org; featured-placement reasons visible to owners in feed snapshots; losing creator status does not stop admission; invitation and ticket caps are check-then-insert; application expiry is never set; G-12 concurrent organization slug still 500 (REQ-30.04, lowered in 7b3138f with this reason); test name "C1..C11, C14" over-claims and one D-035 assertion only checks `after.status` is truthy.
 
 **Reviewed with no issue:** authentication and CSRF, agency delegation, D-035 grants and budget redaction, campaign lifecycle guards (C1–C22), admin decision order (gate, permission, re-auth, reason before any write), files, idempotency, log redaction, migrations (additive), production refusals and money safety, web↔API paths/bodies/fields, OpenAPI request/response samples (except the JoinBlocked note), simulated labels, web security (no dangerouslySetInnerHTML, safe redirects, CSP connect-src 'self').
+
+### Resolution of the final review (D-037, 2026-11-28)
+
+| ID | Status | Evidence (all passing) |
+|---|---|---|
+| R-1 | Fixed | review-fixes-b.integration.test.ts (own pending ASSIGNED only; excludes revoked/expired/declined/accepted/deleted/non-joinable; accept removes it, others 404); worker notification-email test (email links /creator/invitations); e2e review-fixes.spec.ts 'R-1: assigned invitation: notification link, invitations list, accept, membership; others get 404' |
+| R-2 | Fixed | review-fixes-a.integration.test.ts feed tests (profile name, else handle, else "Creator"; members by account name; outsiders 404) |
+| R-3 | Fixed | e2e 'R-3: ?ref= survives sign-up and email verification, is claimed once, and is counted'; web unit lib/review-fixes.test.ts |
+| R-4 | Fixed | review-fixes-b (asset add/remove moves REJECTED to DRAFT, submit then works; unedited REJECTED 409); e2e 'R-4: a REJECTED campaign shows the note and a disabled submit until a saved change' |
+| R-5 | Fixed | review-fixes-a 'accepts stored inactive slugs, refuses new inactive or unknown ones, never drops silently'; e2e 'R-5: a deactivated stored category is kept, labelled, removable and not re-addable' |
+| R-6 | Fixed | review-fixes-a: three deterministic races (row lock held, pg_stat_activity shows the waiting request, commit): requester reply vs close → 409, nothing written; staff reply vs close → 409; requester reply vs escalation keeps ESCALATED |
+| R-7 | Fixed | review-fixes-b (create, LINK use, ASSIGNED accept, decline, revoke, revoke on leaving PRIVATE, create-time sweep: audit + outbox); worker: expiry writes one audit + one outbox per invitation, re-run writes nothing, concurrent runs expire each once |
+| R-8 | Fixed | worker: notifies ACTIVE members once (not LEFT/REMOVED or non-members), honours preferences, nothing on a failed or rolled-back transition; database notify.integration.test.ts |
+| R-9 | Fixed | contracts tests ('abc', '1.5', '-1', '0', '', int64 max and max+1, valid); review-fixes-a 'PATCH /campaigns/:id refuses non-integer budgets and CPM rates' (400, not 500) |
+| R-10 | Fixed (design sign-off needed) | packages/ui tokens.test.ts contrast suite (every used pair, both themes; unused failing pairs enforced by source check); e2e 'R-10: dark primary button hover keeps at least 4.5:1 (computed style)' |
+| P-1 | Resolved (§4.2) | review-fixes-a: reads by role, masking in queue and detail, mutations by role; e2e 'P-1: a risk reviewer reads the support queue read-only, with the masked email' |
+| P-2 | Resolved (MS §11) | review-fixes-a: refused for the applicant, another reviewer decides |
+| P-3 | Resolved (D-023, D-025) | config env tests for every APP_ENV; integrations local-only-gates.test.ts; review-fixes-a scanner and route guard |
+| P-4 | Resolved (D-032) | review-fixes-a 'former platform staff stay "Platform team" on their admin rows (role revoked, or now a member)' |
+| P-5 | Resolved (§4.1) | contracts and auth tests (role sets); no endpoint uses submission:read |
+| P-6 | Resolved | review-fixes-b 'P-6/C22: approval invalidated by an asset change is a system row naming its initiator'; audit-transitions C4 assertion |
+| P-7 | **Open (decision)** | no trigger added (MS does not require one); unused PENDING_REVIEW → FUNDING_REQUIRED edge removed (contracts transition-table test) |
 
 ## Session log
 
@@ -203,20 +240,27 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 5. Accessibility: computed contrast check (two failures); no screen reader available to operate. Funding placeholders re-verified (D-036).
 6. Merge plan prepared, not executed; awaiting the user's approval.
 
+### Session 8 — 2026-11-28 (Phase 2 corrective batch; no merge, no Phase 3)
+1. Verified state (`457c89d`, clean, refs unchanged). Implemented R-1..R-10 and P-1..P-6 with three parallel agents on disjoint files, reviewed their diffs, removed nothing of the user's; P-7 recorded as an open decision (D-037).
+2. Each fix has a regression test that failed on the previous code (recorded by the agents) and passes now.
+3. Follow-ups by the implementer: D-035 support test moved to a support agent (P-1); `audit()` keeps an explicit null actor (P-6); stale contract comment; e2e helper reports HTTP statuses.
+4. OpenAPI updated (270 operations); STATE_MACHINES (§0 trigger status, C4, C10, C20, new §7a campaign invitations), PERMISSIONS_MATRIX §8, DEPLOYMENT, BACKGROUND_JOBS, `.env.example`.
+5. Results above; local dev database untouched; browser tests only on a throwaway UTF-8 cluster.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Approval of the corrective batch R-1..R-10 and decisions P-1..P-7 (D-036); then approval of the merge plan and `phase-2` tag; review of the D-035 implementer choices | User |
+| B-7 | P-7 decision (DB trigger or application-level enforcement); design sign-off for the D-037 colour values; review of the D-035/D-037 implementer choices; e2e run budget (split or per-test IPs); then the separate merge review and `phase-2` tag | User |
 | B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
 | B-10 | Local dev database `.local/pg` is WIN1252 and preserved (D-035); a UTF-8 conversion is a separate task with a backup and approval plan | User (only if wanted) |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
 | B-9 | No git remote, so CI never ran | User (create remote when ready) |
 
 ## Known defects / limitations
-Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite uses about 49 of the 60 email verifications allowed per IP per hour, so new specs must reuse sessions (`useSession`); e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
+Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; one full e2e run now uses 59 of the 60 email verifications and about the whole per-IP login budget (D-019), so the run needs splitting before more sign-ups are added; e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
 
 ## Exact next action
-**Stop.** The D-036 final review report has been delivered; wait for the user's explicit approval of the corrective batch and, after it, of the merge plan. Do not merge, tag, push, seed the database or start Phase 3.
+**Stop.** The D-037 corrective-batch report has been delivered; wait for the user's decisions (P-7, colours, choices) and a separate merge review. Do not merge, tag, push, seed the database or start Phase 3.
