@@ -83,14 +83,19 @@ export interface CampaignDetailView {
   };
   maxCreators: number | null;
   applicationQuestions: string[];
+  /**
+   * D-035: `restricted` is true only for organization viewers without analytics:read on a
+   * campaign that is not publicly visible; the requested budget and funding are then null.
+   */
   budget: {
     currency: string;
     requestedRewardBudgetMinor: string | null;
-    funding: CampaignFundingView;
+    funding: CampaignFundingView | null;
     committedMinor: null;
     rewardedMinor: null;
     remainingMinor: null;
     availability: string;
+    restricted?: boolean;
   };
   stats: { activeCreators: number; views: null; rewardedMinor: null; availability: string };
   activeRuleVersion: { id: string; versionNumber: number; createdAt: string } | null;

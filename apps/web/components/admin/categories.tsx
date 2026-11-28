@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Dialog,
   EmptyState,
   Field,
   Input,
@@ -17,6 +18,7 @@ import {
 } from '@clipx/ui';
 import { api, ApiError } from '@/lib/api';
 import { LoadError, PageHeader, TAP, errText, useActiveOrg } from '../brand/common';
+import { ReasonField, apiReasonError, reasonError } from './reason';
 import { NotAuthorised, ignoreCancel, useRecentAuth } from './reauth';
 
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -72,6 +74,7 @@ function Categories() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [sortOrder, setSortOrder] = useState('0');
   const [isActive, setIsActive] = useState(true);
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const effectiveSlug = slugTouched ? slug : slugify(name);
@@ -85,6 +88,7 @@ function Categories() {
             slug: effectiveSlug.trim().toLowerCase(),
             sortOrder: Number(sortOrder),
             isActive,
+            reason: reason.trim(),
           },
         }),
       ),
@@ -95,6 +99,7 @@ function Categories() {
       setSlugTouched(false);
       setSortOrder('0');
       setIsActive(true);
+      setReason('');
       refresh();
     },
     onError: (e) => {
@@ -124,9 +129,10 @@ function Categories() {
                   ? 'Use lowercase letters, numbers and single hyphens (up to 60).'
                   : undefined,
               sortOrder: checkOrder(sortOrder),
+              reason: reasonError(reason),
             };
             setErrors(v);
-            if (!v.name && !v.slug && !v.sortOrder) create.mutate();
+            if (!v.name && !v.slug && !v.sortOrder && !v.reason) create.mutate();
           }}
         >
           <h2 className="text-lg font-semibold text-fg">Add a category</h2>
@@ -189,6 +195,14 @@ function Categories() {
             checked={isActive}
             onChange={(e) => setIsActive(e.target.checked)}
           />
+          <ReasonField
+            id="cat-reason"
+            label="Reason for adding"
+            hint="Required. Recorded in the audit log, not shown to brands or creators."
+            value={reason}
+            onChange={setReason}
+            error={errors.reason}
+          />
           <div>
             <Button type="submit" className={TAP} loading={create.isPending}>
               Add category
@@ -237,30 +251,59 @@ function CategoryRow({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(c.name);
   const [sortOrder, setSortOrder] = useState(String(c.sortOrder));
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [error, setError] = useState<string | null>(null);
+  type Patch = Partial<Pick<CategoryDto, 'name' | 'sortOrder' | 'isActive'>> & { reason: string };
+  const patch = (body: Patch) =>
+    withRecentAuth(() => api<CategoryDto>(`/admin/categories/${c.id}`, { method: 'PATCH', body }));
+
+  // Rename / reorder (inline form).
   const save = useMutation({
-    mutationFn: (body: Partial<Pick<CategoryDto, 'name' | 'sortOrder' | 'isActive'>>) =>
-      withRecentAuth(() =>
-        api<CategoryDto>(`/admin/categories/${c.id}`, { method: 'PATCH', body }),
-      ),
-    onSuccess: (x, body) => {
+    mutationFn: patch,
+    onSuccess: (x) => {
       setEditing(false);
+      toast(`"${x.name}" saved.`, 'success');
+      onChanged();
+    },
+    onError: (e) => {
+      if (ignoreCancel(e)) return;
+      if (e instanceof ApiError) setErrors(e.fields);
+      setError(errText(e, 'Could not save the category.'));
+    },
+  });
+
+  // Activate / deactivate (confirmation dialog with the reason).
+  const [toggling, setToggling] = useState(false);
+  const [toggleReason, setToggleReason] = useState('');
+  const [toggleReasonError, setToggleReasonError] = useState<string | undefined>();
+  const toggle = useMutation({
+    mutationFn: patch,
+    onSuccess: (x) => {
+      setToggling(false);
       toast(
-        'isActive' in body
-          ? x.isActive
-            ? `"${x.name}" is active again.`
-            : `"${x.name}" was deactivated.`
-          : `"${x.name}" saved.`,
+        x.isActive ? `"${x.name}" is active again.` : `"${x.name}" was deactivated.`,
         'success',
       );
       onChanged();
     },
     onError: (e) => {
       if (ignoreCancel(e)) return;
+      const r = apiReasonError(e);
+      if (r) {
+        setToggleReasonError(r);
+        return;
+      }
+      setToggling(false);
       setError(errText(e, 'Could not save the category.'));
     },
   });
+  const confirmToggle = () => {
+    const invalid = reasonError(toggleReason);
+    setToggleReasonError(invalid);
+    if (!invalid) toggle.mutate({ isActive: !c.isActive, reason: toggleReason.trim() });
+  };
+  const toggleVerb = c.isActive ? 'Deactivate' : 'Activate';
 
   return (
     <div className="flex flex-col gap-3 p-4">
@@ -282,6 +325,7 @@ function CategoryRow({
               onClick={() => {
                 setName(c.name);
                 setSortOrder(String(c.sortOrder));
+                setReason('');
                 setErrors({});
                 setError(null);
                 setEditing(true);
@@ -294,14 +338,15 @@ function CategoryRow({
           <Button
             variant="ghost"
             className={TAP}
-            loading={save.isPending && !editing}
             onClick={() => {
               setError(null);
-              save.mutate({ isActive: !c.isActive });
+              setToggleReason('');
+              setToggleReasonError(undefined);
+              setToggling(true);
             }}
-            aria-label={`${c.isActive ? 'Deactivate' : 'Activate'} ${c.name}`}
+            aria-label={`${toggleVerb} ${c.name}`}
           >
-            {c.isActive ? 'Deactivate' : 'Activate'}
+            {toggleVerb}
           </Button>
         </div>
       </div>
@@ -309,9 +354,10 @@ function CategoryRow({
       {editing && (
         <form
           noValidate
-          className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
+            setError(null);
             const v = { name: checkName(name), sortOrder: checkOrder(sortOrder) };
             setErrors(v);
             if (v.name || v.sortOrder) return;
@@ -322,38 +368,52 @@ function CategoryRow({
               setEditing(false);
               return;
             }
-            save.mutate(body);
+            const r = reasonError(reason);
+            if (r) {
+              setErrors({ ...v, reason: r });
+              return;
+            }
+            save.mutate({ ...body, reason: reason.trim() });
           }}
         >
-          <div className="min-w-0 flex-1">
-            <Field id={`${uid}-name`} label="Name" error={errors.name}>
-              {(p) => (
-                <Input
-                  {...p}
-                  className="h-11"
-                  maxLength={80}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              )}
-            </Field>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1">
+              <Field id={`${uid}-name`} label="Name" error={errors.name}>
+                {(p) => (
+                  <Input
+                    {...p}
+                    className="h-11"
+                    maxLength={80}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            <div className="sm:w-36">
+              <Field id={`${uid}-order`} label="Display order" error={errors.sortOrder}>
+                {(p) => (
+                  <Input
+                    {...p}
+                    className="h-11"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={10000}
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
           </div>
-          <div className="sm:w-36">
-            <Field id={`${uid}-order`} label="Display order" error={errors.sortOrder}>
-              {(p) => (
-                <Input
-                  {...p}
-                  className="h-11"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={10000}
-                  value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value)}
-                />
-              )}
-            </Field>
-          </div>
+          <ReasonField
+            id={`${uid}-reason`}
+            label="Reason for the change"
+            value={reason}
+            onChange={setReason}
+            error={errors.reason}
+          />
           <div className="flex gap-2">
             <Button type="submit" className={TAP} loading={save.isPending}>
               Save
@@ -369,6 +429,39 @@ function CategoryRow({
           </div>
         </form>
       )}
+      <Dialog
+        open={toggling}
+        onClose={() => setToggling(false)}
+        title={`${toggleVerb} "${c.name}"?`}
+        description={
+          c.isActive
+            ? 'It is no longer shown to brands and creators.'
+            : 'It is shown to brands and creators again.'
+        }
+        footer={
+          <>
+            <Button variant="secondary" className={TAP} onClick={() => setToggling(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant={c.isActive ? 'destructive' : 'primary'}
+              className={TAP}
+              loading={toggle.isPending}
+              onClick={confirmToggle}
+            >
+              {toggleVerb}
+            </Button>
+          </>
+        }
+      >
+        <ReasonField
+          id={`${uid}-toggle-reason`}
+          label={`Reason to ${toggleVerb.toLowerCase()}`}
+          value={toggleReason}
+          onChange={setToggleReason}
+          error={toggleReasonError}
+        />
+      </Dialog>
     </div>
   );
 }

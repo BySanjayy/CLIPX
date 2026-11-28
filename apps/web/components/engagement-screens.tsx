@@ -9,7 +9,9 @@ import {
   NOTIFICATION_TYPES,
   STAFF_TICKET_STATUSES,
   TICKET_CATEGORIES,
+  canTransitionTicket,
   type NotificationDto,
+  type StaffTicketStatus,
   type NotificationPreferencesDto,
   type TicketDetailDto,
   type TicketDto,
@@ -19,6 +21,7 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   EmptyState,
   Field,
   Input,
@@ -30,6 +33,7 @@ import {
 } from '@clipx/ui';
 import { formatIst } from '@clipx/utilities/time-format';
 import { api, ApiError, idempotencyKey } from '@/lib/api';
+import { ReasonField, apiReasonError, reasonError } from './admin/reason';
 
 const human = (s: string) =>
   s
@@ -552,6 +556,19 @@ interface AdminTicket extends TicketDetailDto {
   messages: (TicketDetailDto['messages'][number] & { isInternal?: boolean })[];
 }
 
+/** Staff status changes need a reason (MS §38, D-035); replies and notes do not. */
+interface StaffAction {
+  status: StaffTicketStatus;
+}
+
+const actionText = (a: StaffAction) => ({
+  title: `Mark this ticket ${human(a.status).toLowerCase()}?`,
+  description:
+    'The requester is notified of the new status. Your reason is recorded in the audit log and is not shown to the requester.',
+  confirm: `Mark ${human(a.status).toLowerCase()}`,
+  done: `Ticket marked ${human(a.status).toLowerCase()}.`,
+});
+
 export function AdminSupportScreen() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -585,15 +602,50 @@ export function AdminSupportScreen() {
     },
     onError: (e) => toast(errText(e, 'Could not send.'), 'danger'),
   });
-  const setTicketStatus = useMutation({
-    mutationFn: (s: string) =>
+  const [action, setAction] = useState<StaffAction | null>(null);
+  const [reason, setReason] = useState('');
+  const [reasonErr, setReasonErr] = useState<string | undefined>();
+  const openAction = (a: StaffAction) => {
+    setReason('');
+    setReasonErr(undefined);
+    setAction(a);
+  };
+  const act = useMutation({
+    mutationFn: (v: { action: StaffAction; reason: string }) =>
       api(`/admin/support/tickets/${selected}/status`, {
         method: 'POST',
-        body: { status: s, expectedVersion: detail.data!.version },
+        body: {
+          status: v.action.status,
+          expectedVersion: detail.data!.version,
+          reason: v.reason,
+        },
       }),
-    onSuccess: refresh,
-    onError: (e) => toast(errText(e, 'Could not change status.'), 'danger'),
+    onSuccess: (_d, v) => {
+      setAction(null);
+      toast(actionText(v.action).done, 'success');
+      refresh();
+    },
+    onError: (e) => {
+      const r = apiReasonError(e);
+      if (r) {
+        // Keep the dialog open with the API's message on the reason field.
+        setReasonErr(r);
+        return;
+      }
+      setAction(null);
+      toast(errText(e, 'Could not save the change.'), 'danger');
+    },
   });
+  const confirmAction = () => {
+    if (!action) return;
+    const invalid = reasonError(reason);
+    setReasonErr(invalid);
+    if (!invalid) act.mutate({ action, reason: reason.trim() });
+  };
+  const nextStatuses = detail.data
+    ? STAFF_TICKET_STATUSES.filter((s) => canTransitionTicket(detail.data!.status, s))
+    : [];
+  const actionCopy = action ? actionText(action) : null;
   if (
     queue.error instanceof ApiError &&
     (queue.error.status === 403 || queue.error.status === 401)
@@ -642,18 +694,25 @@ export function AdminSupportScreen() {
         {detail.data && (
           <div className="flex flex-col gap-3">
             <h2 className="text-xl font-semibold text-fg">{detail.data.subject}</h2>
-            <div className="flex flex-wrap gap-2">
-              {STAFF_TICKET_STATUSES.filter((s) => s !== detail.data!.status).map((s) => (
-                <Button
-                  key={s}
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setTicketStatus.mutate(s)}
-                >
-                  Mark {human(s).toLowerCase()}
-                </Button>
-              ))}
-            </div>
+            <p className="text-sm text-fg-secondary">Status: {human(detail.data.status)}</p>
+            {nextStatuses.length > 0 ? (
+              <div role="group" aria-label="Change status" className="flex flex-wrap gap-2">
+                {nextStatuses.map((s) => (
+                  <Button
+                    key={s}
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openAction({ status: s })}
+                  >
+                    Mark {human(s).toLowerCase()}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-fg-secondary">
+                A closed ticket cannot change status. The requester can open a new request.
+              </p>
+            )}
             <ol className="flex flex-col gap-2" aria-label="Conversation">
               {detail.data.messages.map((m) => (
                 <li key={m.id}>
@@ -696,6 +755,29 @@ export function AdminSupportScreen() {
           </div>
         )}
       </section>
+      <Dialog
+        open={!!action}
+        onClose={() => setAction(null)}
+        title={actionCopy?.title ?? ''}
+        description={actionCopy?.description}
+        footer={
+          <>
+            <Button variant="secondary" className="min-h-11" onClick={() => setAction(null)}>
+              Cancel
+            </Button>
+            <Button className="min-h-11" loading={act.isPending} onClick={confirmAction}>
+              {actionCopy?.confirm ?? 'Confirm'}
+            </Button>
+          </>
+        }
+      >
+        <ReasonField
+          id="ticket-action-reason"
+          value={reason}
+          onChange={setReason}
+          error={reasonErr}
+        />
+      </Dialog>
     </div>
   );
 }

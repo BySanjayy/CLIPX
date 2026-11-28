@@ -29,6 +29,7 @@ import {
   useActiveOrg,
   when,
 } from '../brand/common';
+import { ReasonField, apiReasonError, reasonError } from './reason';
 import { NotAuthorised, ignoreCancel, useRecentAuth } from './reauth';
 
 function placementState(p: FeaturedPlacementDto): { label: string; tone: BadgeTone } {
@@ -76,6 +77,7 @@ function Featured() {
   const [sortOrder, setSortOrder] = useState('0');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const results = useQuery({
@@ -94,6 +96,7 @@ function Featured() {
             sortOrder: Number(sortOrder),
             ...(startsAt ? { startsAt: toIso(startsAt) } : {}),
             ...(endsAt ? { endsAt: toIso(endsAt) } : {}),
+            reason: reason.trim(),
           },
         }),
       ),
@@ -103,21 +106,35 @@ function Featured() {
       setChosenTitle(null);
       setStartsAt('');
       setEndsAt('');
+      setReason('');
       void refresh();
       void qc.invalidateQueries({ queryKey: ['admin-featured-search'] });
     },
     onError: (e) => {
       if (ignoreCancel(e)) return;
+      const r = apiReasonError(e);
+      if (r) setErrors((v) => ({ ...v, reason: r }));
       setFormError(errText(e, 'Could not add the placement.'));
     },
   });
 
   // ── Remove ──
   const [removing, setRemoving] = useState<FeaturedPlacementDto | null>(null);
+  const [removeReason, setRemoveReason] = useState('');
+  const [removeReasonError, setRemoveReasonError] = useState<string | undefined>();
+  const startRemoving = (p: FeaturedPlacementDto) => {
+    setRemoveReason('');
+    setRemoveReasonError(undefined);
+    setRemoving(p);
+  };
   const remove = useMutation({
-    mutationFn: (p: FeaturedPlacementDto) =>
+    // DELETE carries the reason in its JSON body (MS §38).
+    mutationFn: (v: { placement: FeaturedPlacementDto; reason: string }) =>
       withRecentAuth(() =>
-        api<FeaturedPlacementDto>(`/admin/featured-placements/${p.id}`, { method: 'DELETE' }),
+        api<FeaturedPlacementDto>(`/admin/featured-placements/${v.placement.id}`, {
+          method: 'DELETE',
+          body: { reason: v.reason },
+        }),
       ),
     onSuccess: (p) => {
       setRemoving(null);
@@ -125,11 +142,23 @@ function Featured() {
       void refresh();
     },
     onError: (e) => {
-      setRemoving(null);
       if (ignoreCancel(e)) return;
+      const r = apiReasonError(e);
+      if (r) {
+        // Keep the dialog open so the reason can be corrected.
+        setRemoveReasonError(r);
+        return;
+      }
+      setRemoving(null);
       toast(errText(e, 'Could not remove the placement.'), 'danger');
     },
   });
+  const confirmRemove = () => {
+    if (!removing) return;
+    const invalid = reasonError(removeReason);
+    setRemoveReasonError(invalid);
+    if (!invalid) remove.mutate({ placement: removing, reason: removeReason.trim() });
+  };
 
   const validate = () => {
     const v: Record<string, string> = {};
@@ -143,6 +172,8 @@ function Featured() {
       if (Number.isNaN(end.getTime()) || end <= new Date()) v.endsAt = 'Must be in the future.';
       else if (startsAt && end <= new Date(startsAt)) v.endsAt = 'Must be after the start.';
     }
+    const r = reasonError(reason);
+    if (r) v.reason = r;
     return v;
   };
 
@@ -191,7 +222,7 @@ function Featured() {
           <Button
             variant="ghost"
             className={TAP}
-            onClick={() => setRemoving(p)}
+            onClick={() => startRemoving(p)}
             aria-label={`Remove featured placement for ${p.campaign.title}`}
           >
             Remove
@@ -222,8 +253,8 @@ function Featured() {
           <h2 className="text-lg font-semibold text-fg">Add a placement</h2>
           <p className="text-sm text-fg-secondary">
             Only active campaigns that are not private can be featured, and not campaigns of an
-            organization you belong to. Adding needs your password if you have not confirmed it in
-            the last few minutes.
+            organization you belong to. Adding needs a reason, and your password if you have not
+            confirmed it in the last few minutes.
           </p>
           {formError && <Alert tone="danger">{formError}</Alert>}
 
@@ -386,6 +417,14 @@ function Featured() {
               )}
             </Field>
           </div>
+          <ReasonField
+            id="featured-reason"
+            label="Reason for featuring"
+            hint="Required. Recorded in the audit log, not shown in Discover."
+            value={reason}
+            onChange={setReason}
+            error={errors.reason}
+          />
           <div>
             <Button type="submit" className={TAP} loading={add.isPending}>
               Add placement
@@ -441,13 +480,21 @@ function Featured() {
               variant="destructive"
               className={TAP}
               loading={remove.isPending}
-              onClick={() => removing && remove.mutate(removing)}
+              onClick={confirmRemove}
             >
               Remove placement
             </Button>
           </>
         }
-      />
+      >
+        <ReasonField
+          id="featured-remove-reason"
+          label="Reason for removing"
+          value={removeReason}
+          onChange={setRemoveReason}
+          error={removeReasonError}
+        />
+      </Dialog>
       {dialog}
     </div>
   );

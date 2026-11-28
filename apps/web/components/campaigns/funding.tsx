@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import { Alert, Button, Card, SimulatedBadge, Skeleton, StatTile, useToast } from '@clipx/ui';
 import { api, ApiError, idempotencyKey } from '@/lib/api';
 import { money, whenIst } from './format';
-import { TAP, campaignCan, errText } from './shared';
+import { ANALYTICS_PERMISSION, BUDGET_RESTRICTED, TAP, campaignCan, errText } from './shared';
 import type { BudgetDto, CampaignDetail } from './types';
 
 const FUNDABLE = new Set(['APPROVED', 'FUNDING_REQUIRED']);
@@ -13,11 +13,21 @@ const FUNDABLE = new Set(['APPROVED', 'FUNDING_REQUIRED']);
 const availability = (s: string | undefined) =>
   s === 'available_with_tracking_phase_3' ? 'Arrives with content tracking' : 'Not tracked yet';
 
-export function useCampaignBudget(id: string) {
+/**
+ * GET /campaigns/:id/budget needs analytics:read (D-035); without it the request is never sent
+ * and the screens fall back to the figures on the campaign detail (null when restricted).
+ */
+export function useCampaignBudget(id: string, enabled = true) {
   return useQuery({
     queryKey: ['campaign-budget', id],
     queryFn: () => api<BudgetDto>(`/campaigns/${id}/budget`),
+    enabled,
   });
+}
+
+/** Short explanation in place of budget figures the viewer's role cannot see. */
+function Restricted() {
+  return <p className="text-sm text-fg-secondary">{BUDGET_RESTRICTED}</p>;
 }
 
 /**
@@ -25,7 +35,8 @@ export function useCampaignBudget(id: string) {
  * simulated record can be added; it always carries the label returned by the API.
  */
 export function FundingCard({ campaign }: { campaign: CampaignDetail }) {
-  const budget = useCampaignBudget(campaign.id);
+  const canRead = campaignCan(campaign, ANALYTICS_PERMISSION);
+  const budget = useCampaignBudget(campaign.id, canRead);
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -63,13 +74,17 @@ export function FundingCard({ campaign }: { campaign: CampaignDetail }) {
     }
   };
 
-  const f = budget.data?.funding;
+  // Without analytics:read the campaign detail carries the funding only while the campaign is
+  // publicly visible (anyone can see it then); otherwise it is null and restricted.
+  const f = canRead ? budget.data?.funding : campaign.budget.funding;
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold text-fg">Funding</h2>
-      {budget.isLoading ? (
+      {!canRead && (campaign.budget.restricted || !f) ? (
+        <Restricted />
+      ) : canRead && budget.isLoading ? (
         <Skeleton className="h-16 w-full" />
-      ) : budget.error ? (
+      ) : canRead && budget.error ? (
         <p className="text-sm text-fg-secondary">
           Funding status could not be loaded. {errText(budget.error, '')}
         </p>
@@ -123,9 +138,18 @@ export function FundingCard({ campaign }: { campaign: CampaignDetail }) {
 
 /** Budget: the requested amount; spend figures need Phase 3 data and are never invented. */
 export function BudgetCard({ campaign }: { campaign: CampaignDetail }) {
-  const budget = useCampaignBudget(campaign.id);
-  const b = budget.data;
-  const note = availability(b?.availability);
+  const canRead = campaignCan(campaign, ANALYTICS_PERMISSION);
+  const budget = useCampaignBudget(campaign.id, canRead);
+  const b = canRead ? budget.data : undefined;
+  const note = availability(b?.availability ?? campaign.budget.availability);
+  if (!canRead && campaign.budget.restricted) {
+    return (
+      <Card className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold text-fg">Budget</h2>
+        <Restricted />
+      </Card>
+    );
+  }
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold text-fg">Budget</h2>
@@ -142,7 +166,7 @@ export function BudgetCard({ campaign }: { campaign: CampaignDetail }) {
         <StatTile label="Rewarded so far" value={money(b?.rewardedMinor)} note={note} />
         <StatTile label="Remaining budget" value={money(b?.remainingMinor)} note={note} />
       </div>
-      {budget.error && (
+      {canRead && budget.error && (
         <p className="text-xs text-fg-secondary">
           Live budget figures could not be loaded. {errText(budget.error, '')}
         </p>

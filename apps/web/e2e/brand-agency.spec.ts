@@ -153,6 +153,11 @@ test('admin featured page asks for the password again before adding a placement'
 
   // Recent authentication is checked before the body, so any campaign id triggers the prompt.
   await page.getByLabel('Campaign ID').fill(randomUUID());
+  // A reason is required (MS §38, D-035): without one the form does not send anything.
+  await page.getByRole('button', { name: 'Add placement' }).click();
+  await expect(page.getByText('Enter a reason')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Confirm your password' })).toBeHidden();
+  await page.getByLabel('Reason for featuring').fill('E2E check of the password prompt.');
   await page.getByRole('button', { name: 'Add placement' }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm your password' });
   await expect(dialog).toBeVisible();

@@ -11,6 +11,7 @@ import {
   money,
   whenIst,
 } from './format';
+import { BUDGET_RESTRICTED } from './shared';
 import type { CampaignDetail } from './types';
 
 type Row = [label: string, value: React.ReactNode];
@@ -111,7 +112,17 @@ export function summarySections(c: CampaignDetail): { step: BuilderStep; rows: R
     },
     {
       step: 'budget',
-      rows: [['Requested reward budget', money(c.budget.requestedRewardBudgetMinor) ?? none]],
+      rows: [
+        [
+          'Requested reward budget',
+          // D-035: withheld (null) for roles without analytics:read; say so instead of "Not set".
+          c.budget.restricted ? (
+            <span className="text-fg-secondary">{BUDGET_RESTRICTED}</span>
+          ) : (
+            (money(c.budget.requestedRewardBudgetMinor) ?? none)
+          ),
+        ],
+      ],
     },
     {
       step: 'schedule',

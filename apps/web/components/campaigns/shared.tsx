@@ -144,6 +144,19 @@ export function useCampaign(id: string) {
 export const campaignCan = (c: CampaignDetail | undefined, p: string) =>
   !!c?.viewer.permissions?.includes(p);
 
+/**
+ * D-035: budget, funding, activity and the creator export need the organization permission
+ * analytics:read (owners, admins, analysts, agency owners and managers). Moderators and members
+ * get 403 from those endpoints, so the screens do not call them and say why instead.
+ */
+export const ANALYTICS_PERMISSION = 'analytics:read';
+export const BUDGET_RESTRICTED =
+  'Budget and funding figures are visible to organization owners, admins and analysts.';
+export const ACTIVITY_RESTRICTED =
+  'Campaign activity and change history are visible to organization owners, admins and analysts.';
+export const EXPORT_RESTRICTED =
+  'The creator export (CSV) is available to organization owners, admins and analysts.';
+
 /** Previous/next stack for cursor-paged lists. */
 export interface CursorState {
   cursor: string | undefined;

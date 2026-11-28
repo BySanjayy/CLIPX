@@ -138,7 +138,8 @@ export function LifecycleActions({ campaign }: { campaign: CampaignDetail }) {
   const canCreate = campaignCan(campaign, 'campaign:create');
   const canUpdate = campaignCan(campaign, 'campaign:update');
   const editable = EDITABLE_STATUSES.includes(status);
-  const funded = campaign.budget.funding.status === 'simulated_funded';
+  // Null only for roles without analytics:read (D-035), which cannot publish either.
+  const funded = campaign.budget.funding?.status === 'simulated_funded';
   const startsAt = campaign.schedule.startsAt;
   const futureStart = !!startsAt && new Date(startsAt).getTime() > Date.now();
   const actions = canPublish

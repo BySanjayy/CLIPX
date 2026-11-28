@@ -446,12 +446,20 @@ function Summary({
         </div>
         <div className="col-span-2">
           <dt className="text-fg-muted">Requested reward budget</dt>
-          <dd className="font-semibold text-fg">{budget ?? 'Not set'}</dd>
-          <dd className="text-xs text-fg-muted">
-            Set by the brand. This is not confirmed funding.
-          </dd>
+          {c.budget.restricted ? (
+            <dd className="text-fg-secondary">
+              Budget and funding figures are visible to organization owners, admins and analysts.
+            </dd>
+          ) : (
+            <>
+              <dd className="font-semibold text-fg">{budget ?? 'Not set'}</dd>
+              <dd className="text-xs text-fg-muted">
+                Set by the brand. This is not confirmed funding.
+              </dd>
+            </>
+          )}
         </div>
-        {f.status === 'simulated_funded' && (
+        {f?.status === 'simulated_funded' && (
           <div className="col-span-2">
             <dt className="text-fg-muted">Simulated funding</dt>
             <dd className="flex flex-wrap items-center gap-2 font-semibold text-fg">

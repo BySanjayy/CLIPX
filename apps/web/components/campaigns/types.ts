@@ -100,14 +100,19 @@ export interface CampaignDetail {
   schedule: ScheduleDto;
   maxCreators: number | null;
   applicationQuestions: string[];
+  /**
+   * D-035: `restricted` is true for organization viewers without analytics:read on a campaign
+   * that is not publicly visible; requestedRewardBudgetMinor and funding are then null.
+   */
   budget: {
     currency: string;
     requestedRewardBudgetMinor: string | null;
-    funding: FundingDto;
+    funding: FundingDto | null;
     committedMinor: string | null;
     rewardedMinor: string | null;
     remainingMinor: string | null;
     availability: string;
+    restricted: boolean;
   };
   stats: {
     activeCreators: number;
@@ -144,7 +149,9 @@ export interface OrgCampaignRow {
   visibility: CampaignVisibility;
   rewardModel: RewardModel | null;
   brandName: string | null;
+  /** Null when budgetRestricted (D-035: the viewer's role has no analytics:read). */
   requestedRewardBudgetMinor: string | null;
+  budgetRestricted: boolean;
   startsAt: string | null;
   endsAt: string | null;
   activeMembers: number;
@@ -241,6 +248,18 @@ export interface ActivityDto {
   createdAt: string;
 }
 
+/**
+ * Budget inside a frozen rule snapshot. For organization roles without analytics:read on a
+ * campaign that is not publicly visible the API withholds the figure (D-035):
+ * `{ currency, requestedRewardBudgetMinor: null, restricted: true }`.
+ */
+export interface RuleSnapshotBudget {
+  currency: string | null;
+  requestedRewardBudgetMinor: string | null;
+  restricted?: boolean;
+}
+
+/** GET /campaigns/:id/rules and /rule-versions. */
 export interface RuleVersionDto {
   id: string;
   campaignId: string;
@@ -248,6 +267,8 @@ export interface RuleVersionDto {
   rewardModel: RewardModel;
   contentType: ContentType;
   visibility: CampaignVisibility;
+  /** The frozen rules; budget may be restricted (see RuleSnapshotBudget). */
+  snapshot?: (Record<string, unknown> & { budget?: RuleSnapshotBudget | null }) | null;
   createdAt: string;
 }
 

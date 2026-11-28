@@ -5,30 +5,41 @@ import type { PlatformPermission } from '@clipx/contracts';
 import { Alert, Skeleton } from '@clipx/ui';
 import { PageHeader, useActiveOrg } from '../brand/common';
 
-const QUEUES: { href: string; title: string; text: string; permission: PlatformPermission }[] = [
+type Can = (p: PlatformPermission) => boolean;
+
+/** A queue is listed when the staff member holds any of its permissions (D-035). */
+const QUEUES: {
+  href: string;
+  title: string;
+  text: (can: Can) => string;
+  anyOf: PlatformPermission[];
+}[] = [
   {
     href: '/admin/campaigns',
     title: 'Campaign review',
-    text: 'Approve or reject campaigns submitted by brands.',
-    permission: 'admin:campaigns:review',
+    text: (can) =>
+      can('admin:campaigns:review')
+        ? 'Approve or reject campaigns submitted by brands.'
+        : 'Suspend campaigns that break the rules, and check suspended ones.',
+    anyOf: ['admin:campaigns:review', 'admin:campaigns:suspend'],
   },
   {
     href: '/admin/support',
     title: 'Support',
-    text: 'Answer, escalate and resolve support requests.',
-    permission: 'admin:support:tickets',
+    text: () => 'Answer, escalate and resolve support requests.',
+    anyOf: ['admin:support:tickets'],
   },
   {
     href: '/admin/featured',
     title: 'Featured placements',
-    text: 'Choose which active campaigns appear as Featured in Discover.',
-    permission: 'admin:featured:manage',
+    text: () => 'Choose which active campaigns appear as Featured in Discover.',
+    anyOf: ['admin:featured:manage'],
   },
   {
     href: '/admin/categories',
     title: 'Campaign categories',
-    text: 'Add, rename or deactivate campaign categories.',
-    permission: 'admin:categories:manage',
+    text: () => 'Add, rename or deactivate campaign categories.',
+    anyOf: ['admin:categories:manage'],
   },
 ];
 
@@ -43,12 +54,12 @@ export function AdminOverview() {
         <Alert tone="danger">You are not authorised to use the admin console.</Alert>
       </div>
     );
-  const available = QUEUES.filter((q) => org.canPlatform(q.permission));
+  const available = QUEUES.filter((q) => q.anyOf.some((p) => org.canPlatform(p)));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Admin console"
-        description="Work queues for the CLIPX team. Sensitive changes ask you to confirm your password first."
+        description="Work queues for the CLIPX team. Decisions and setting changes ask for a reason, which is kept in the audit log; sensitive ones also ask you to confirm your password."
       />
       {available.length === 0 ? (
         <Alert tone="info">
@@ -63,7 +74,7 @@ export function AdminOverview() {
                 className="flex h-full min-h-11 flex-col gap-1 rounded-card border border-line bg-surface p-5 hover:bg-surface-muted"
               >
                 <span className="text-lg font-semibold text-fg">{q.title}</span>
-                <span className="text-sm text-fg-secondary">{q.text}</span>
+                <span className="text-sm text-fg-secondary">{q.text(org.canPlatform)}</span>
               </Link>
             </li>
           ))}

@@ -4,7 +4,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
-import { CAMPAIGN_STATUSES, type CampaignStatus } from '@clipx/contracts';
+import {
+  CAMPAIGN_STATUSES,
+  SUSPENDABLE_STATUSES,
+  SUSPENSION_VISIBLE_STATUSES,
+  type CampaignStatus,
+} from '@clipx/contracts';
 import {
   Alert,
   Breadcrumbs,
@@ -20,10 +25,10 @@ import {
   Select,
   Skeleton,
   SimulatedBadge,
-  Textarea,
   useToast,
 } from '@clipx/ui';
 import { api, apiWithMeta, ApiError, idempotencyKey } from '@/lib/api';
+import { ReasonField, apiReasonError, reasonError as checkReason } from '../admin/reason';
 import { CONTENT_TYPE_LABEL, STATUS_LABEL, VISIBILITY_LABEL, money, whenIst } from './format';
 import {
   CampaignStatusBadge,
@@ -50,35 +55,62 @@ const PAYOUT = {
   REWARD_POOL: 'pool',
 } as const;
 
-const QUEUE_STATUSES = CAMPAIGN_STATUSES.filter((s) => s !== 'DRAFT');
+/** Reviewers (admin:campaigns:review) see every non-draft state. */
+const REVIEW_STATUSES = CAMPAIGN_STATUSES.filter((s) => s !== 'DRAFT');
 
 export const ADMIN_APPROVALS_DISABLED =
   'Admin approvals are disabled in this environment (administrator 2FA is required before production).';
 
+const SUSPEND_ONLY_NOTE =
+  'Your role can suspend campaigns. Approving, rejecting and reinstating need the campaign reviewer permission.';
+
+/**
+ * D-035: approve, reject and reinstate need admin:campaigns:review; suspend needs
+ * admin:campaigns:suspend. A suspend-only holder (risk reviewer) may list and open only the
+ * states it can suspend from, plus suspended campaigns.
+ */
+function useCampaignStaff() {
+  const access = useActiveOrg();
+  const canReview = access.platform.includes('admin:campaigns:review');
+  const canSuspend = access.platform.includes('admin:campaigns:suspend');
+  const statuses: readonly CampaignStatus[] = canReview
+    ? REVIEW_STATUSES
+    : SUSPENSION_VISIBLE_STATUSES;
+  return {
+    loading: access.loading,
+    canReview,
+    canSuspend,
+    canOpen: canReview || canSuspend,
+    suspendOnly: canSuspend && !canReview,
+    statuses,
+  };
+}
+
 function NoReviewAccess() {
   return (
     <Alert tone="info">
-      Your role cannot review campaigns. Campaign review needs the platform reviewer permission.
+      Your role cannot review or suspend campaigns. Reviewing needs the campaign reviewer
+      permission; suspending needs the campaign suspension permission.
     </Alert>
   );
 }
 
 /** /admin/campaigns: the review queue (GET /admin/campaigns). */
 export function AdminCampaignQueue() {
-  const access = useActiveOrg();
+  const staff = useCampaignStaff();
   const router = useRouter();
   const params = useSearchParams();
   const raw = params.get('status') ?? 'PENDING_REVIEW';
-  const status = (QUEUE_STATUSES as readonly string[]).includes(raw)
+  const status = (staff.statuses as readonly string[]).includes(raw)
     ? (raw as CampaignStatus)
     : 'PENDING_REVIEW';
   const [page, setPage] = useState<CursorState>(firstPage);
   const selectId = useId();
-  const canReview = access.platform.includes('admin:campaigns:review');
+  const hintId = useId();
 
   const q = useQuery({
     queryKey: ['admin-campaigns', status, page.cursor],
-    enabled: canReview,
+    enabled: staff.canOpen,
     queryFn: () =>
       apiWithMeta<AdminCampaignRow[]>(
         `/admin/campaigns?status=${status}&limit=20${page.cursor ? `&cursor=${page.cursor}` : ''}`,
@@ -88,10 +120,14 @@ export function AdminCampaignQueue() {
   const header = (
     <PageHeader
       title="Campaign review"
-      description="Campaigns waiting for a decision, oldest first. You cannot review campaigns of an organization you belong to."
+      description={
+        staff.suspendOnly
+          ? 'Campaigns you can suspend, and suspended campaigns, oldest first. You cannot act on campaigns of an organization you belong to.'
+          : 'Campaigns waiting for a decision, oldest first. You cannot review campaigns of an organization you belong to.'
+      }
     />
   );
-  if (access.loading) {
+  if (staff.loading) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -99,7 +135,7 @@ export function AdminCampaignQueue() {
       </div>
     );
   }
-  if (!canReview) {
+  if (!staff.canOpen) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -113,23 +149,30 @@ export function AdminCampaignQueue() {
   return (
     <div className="flex flex-col gap-6">
       {header}
+      {staff.suspendOnly && <Alert tone="info">{SUSPEND_ONLY_NOTE}</Alert>}
       <div className="flex w-full flex-col gap-1.5 sm:w-64">
         <Label htmlFor={selectId}>Status</Label>
         <Select
           id={selectId}
           className={TAP}
           value={status}
+          aria-describedby={staff.suspendOnly ? hintId : undefined}
           onChange={(e) => {
             setPage(firstPage);
             router.replace(`/admin/campaigns?status=${e.target.value}`, { scroll: false });
           }}
         >
-          {QUEUE_STATUSES.map((s) => (
+          {staff.statuses.map((s) => (
             <option key={s} value={s}>
               {STATUS_LABEL[s]}
             </option>
           ))}
         </Select>
+        {staff.suspendOnly && (
+          <p id={hintId} className="text-xs text-fg-muted">
+            Only states a campaign can be suspended from, and suspended campaigns.
+          </p>
+        )}
       </div>
       {q.isLoading ? (
         <div aria-busy="true">
@@ -141,7 +184,11 @@ export function AdminCampaignQueue() {
       ) : rows.length === 0 ? (
         <EmptyState
           title={`No campaigns ${status === 'PENDING_REVIEW' ? 'waiting for review' : `with status “${STATUS_LABEL[status]}”`}`}
-          description="New submissions appear here."
+          description={
+            status === 'PENDING_REVIEW'
+              ? 'New submissions appear here.'
+              : 'Campaigns in this state appear here.'
+          }
         />
       ) : (
         <>
@@ -210,17 +257,10 @@ export function AdminCampaignQueue() {
 
 type Decision = 'approve' | 'reject' | 'suspend' | 'reinstate';
 
-const SUSPENDABLE = new Set([
-  'PENDING_REVIEW',
-  'APPROVED',
-  'FUNDING_REQUIRED',
-  'SCHEDULED',
-  'ACTIVE',
-  'PAUSED',
-  'SUBMISSIONS_CLOSED',
-  'SETTLING',
-]);
-
+/**
+ * Every decision needs a reason (MS §38, D-035); it is stored in the audit log. For approve
+ * and reject it is also the review note the brand sees.
+ */
 const DECISIONS: Record<
   Decision,
   {
@@ -228,7 +268,7 @@ const DECISIONS: Record<
     title: string;
     description: string;
     reasonLabel: string;
-    reasonRequired: boolean;
+    reasonHint: string;
     variant: 'primary' | 'secondary' | 'destructive';
     done: string;
   }
@@ -237,9 +277,9 @@ const DECISIONS: Record<
     label: 'Approve',
     title: 'Approve this campaign?',
     description:
-      'The brand is notified. The campaign then needs funding before it can be published.',
-    reasonLabel: 'Note to the brand (optional)',
-    reasonRequired: false,
+      'The brand is notified and sees your note. The campaign then needs funding before it can be published.',
+    reasonLabel: 'Review note (required, shown to the brand)',
+    reasonHint: 'For example what you checked. Also recorded in the audit log.',
     variant: 'primary',
     done: 'Campaign approved.',
   },
@@ -248,7 +288,7 @@ const DECISIONS: Record<
     title: 'Reject this campaign?',
     description: 'The brand sees your reason and can edit the campaign and submit it again.',
     reasonLabel: 'Reason (required, shown to the brand)',
-    reasonRequired: true,
+    reasonHint: 'Say what to change. Also recorded in the audit log.',
     variant: 'destructive',
     done: 'Campaign rejected.',
   },
@@ -257,7 +297,7 @@ const DECISIONS: Record<
     title: 'Suspend this campaign?',
     description: 'The campaign stops until it is reinstated. The brand sees your reason.',
     reasonLabel: 'Reason (required, shown to the brand)',
-    reasonRequired: true,
+    reasonHint: 'Also recorded in the audit log.',
     variant: 'destructive',
     done: 'Campaign suspended.',
   },
@@ -265,24 +305,29 @@ const DECISIONS: Record<
     label: 'Reinstate',
     title: 'Reinstate this campaign?',
     description: 'The campaign returns to the state it was in before it was suspended.',
-    reasonLabel: 'Note (optional)',
-    reasonRequired: false,
+    reasonLabel: 'Reason (required, recorded in the audit log)',
+    reasonHint: 'For example what was resolved.',
     variant: 'primary',
     done: 'Campaign reinstated.',
   },
 };
 
-function decisionsFor(status: string): Decision[] {
+/** Decisions this staff member may make in this state; actions the role lacks are hidden. */
+function decisionsFor(
+  status: CampaignStatus,
+  staff: { canReview: boolean; canSuspend: boolean },
+): Decision[] {
   const out: Decision[] = [];
-  if (status === 'PENDING_REVIEW') out.push('approve', 'reject');
-  if (SUSPENDABLE.has(status)) out.push('suspend');
-  if (status === 'SUSPENDED') out.push('reinstate');
+  if (staff.canReview && status === 'PENDING_REVIEW') out.push('approve', 'reject');
+  if (staff.canSuspend && SUSPENDABLE_STATUSES.includes(status)) out.push('suspend');
+  if (staff.canReview && status === 'SUSPENDED') out.push('reinstate');
   return out;
 }
 
 /** /admin/campaigns/[id]: the full campaign (GET /campaigns/:id as reviewer) and decisions. */
 export function AdminCampaignReview({ id }: { id: string }) {
-  const access = useActiveOrg();
+  const staff = useCampaignStaff();
+  // A suspend-only holder gets 404 for states outside SUSPENSION_VISIBLE_STATUSES.
   const q = useCampaign(id);
   const qc = useQueryClient();
   const toast = useToast();
@@ -297,9 +342,8 @@ export function AdminCampaignReview({ id }: { id: string }) {
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [reauthBusy, setReauthBusy] = useState(false);
   const pending = useRef<{ decision: Decision; reason: string } | null>(null);
-  const canReview = access.platform.includes('admin:campaigns:review');
 
-  if (access.loading || q.isLoading) {
+  if (staff.loading || q.isLoading) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
         <span className="sr-only">Loading the campaign</span>
@@ -308,12 +352,13 @@ export function AdminCampaignReview({ id }: { id: string }) {
       </div>
     );
   }
-  if (!canReview) return <NoReviewAccess />;
+  if (!staff.canOpen) return <NoReviewAccess />;
   if (q.error || !q.data) {
     return <LoadError what="this campaign" error={q.error} onRetry={() => q.refetch()} />;
   }
   const c: CampaignDetail = q.data;
-  const options = decisionsFor(c.status);
+  const options = decisionsFor(c.status, staff);
+  const funding = c.budget.funding;
   const def = decision ? DECISIONS[decision] : null;
 
   const send = async (d: Decision, r: string): Promise<void> => {
@@ -322,7 +367,7 @@ export function AdminCampaignReview({ id }: { id: string }) {
     try {
       const res = await api<CampaignDetail>(`/admin/campaigns/${c.id}/${d}`, {
         method: 'POST',
-        body: { expectedVersion: c.version, ...(r ? { reason: r } : {}) },
+        body: { expectedVersion: c.version, reason: r },
         headers: { 'Idempotency-Key': idempotencyKey() },
       });
       qc.setQueryData(['campaign', c.id], res);
@@ -338,6 +383,11 @@ export function AdminCampaignReview({ id }: { id: string }) {
         setPassword('');
         setPasswordError(undefined);
         setReauthOpen(true);
+      } else if (isCode(e, 'VALIDATION_FAILED') && apiReasonError(e)) {
+        // The API refused the reason: reopen the decision with the API's message on the field.
+        setDecision(d);
+        setReason(r);
+        setReasonError(apiReasonError(e));
       } else if (isCode(e, 'FEATURE_DISABLED')) {
         setDecision(null);
         setDisabled(true);
@@ -360,13 +410,13 @@ export function AdminCampaignReview({ id }: { id: string }) {
 
   const confirm = () => {
     if (!decision || !def) return;
-    const r = reason.trim();
-    if (def.reasonRequired && !r) {
-      setReasonError('Enter a reason');
+    const invalid = checkReason(reason);
+    if (invalid) {
+      setReasonError(invalid);
       return;
     }
     setReasonError(undefined);
-    void send(decision, r);
+    void send(decision, reason.trim());
   };
 
   const reauthenticate = async (e: React.FormEvent) => {
@@ -422,8 +472,11 @@ export function AdminCampaignReview({ id }: { id: string }) {
 
       <Card className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold text-fg">Decision</h2>
+        {staff.suspendOnly && <p className="text-sm text-fg-secondary">{SUSPEND_ONLY_NOTE}</p>}
         {options.length === 0 ? (
-          <p className="text-sm text-fg-secondary">No review decision applies in this state.</p>
+          <p className="text-sm text-fg-secondary">
+            No decision your role can make applies in this state.
+          </p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {options.map((d) => (
@@ -455,15 +508,17 @@ export function AdminCampaignReview({ id }: { id: string }) {
         {/* A simulated amount always carries the badge next to it (D-022, criterion 23). */}
         <p className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
           Funding:{' '}
-          {c.budget.funding.status === 'simulated_funded' ? (
+          {funding?.status === 'simulated_funded' ? (
             <>
               <span className="tabular font-medium text-fg">
-                {money(c.budget.funding.simulatedAmountMinor) ?? 'Not available'}
+                {money(funding.simulatedAmountMinor) ?? 'Not available'}
               </span>
-              <SimulatedBadge label={c.budget.funding.label} />
+              <SimulatedBadge label={funding.label} />
             </>
-          ) : (
+          ) : funding ? (
             'none recorded'
+          ) : (
+            'not shown to your role'
           )}
         </p>
       </Card>
@@ -506,17 +561,14 @@ export function AdminCampaignReview({ id }: { id: string }) {
           </>
         }
       >
-        <Field id="decision-reason" label={def?.reasonLabel ?? 'Reason'} error={reasonError}>
-          {(p) => (
-            <Textarea
-              {...p}
-              value={reason}
-              maxLength={1000}
-              required={def?.reasonRequired}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          )}
-        </Field>
+        <ReasonField
+          id="decision-reason"
+          label={def?.reasonLabel ?? 'Reason (required)'}
+          hint={def?.reasonHint}
+          value={reason}
+          onChange={setReason}
+          error={reasonError}
+        />
       </Dialog>
 
       <Dialog

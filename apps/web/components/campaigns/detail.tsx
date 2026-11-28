@@ -23,6 +23,7 @@ import { LifecycleActions } from './lifecycle';
 import { MembersTab } from './members';
 import { CONTENT_TYPE_LABEL, REWARD_MODEL_LABEL, VISIBILITY_LABEL, whenIst } from './format';
 import {
+  ANALYTICS_PERMISSION,
   CampaignStatusBadge,
   LoadError,
   PageHeader,
@@ -91,7 +92,11 @@ export function CampaignDetailScreen({ id }: { id: string }) {
   const c: CampaignDetail = q.data;
   const showInvitations =
     c.visibility === 'PRIVATE' && campaignCan(c, 'campaign:invitations:manage');
-  const tabs = TABS.filter((t) => t !== 'invitations' || showInvitations);
+  // D-035: the activity trail needs analytics:read; the overview explains why it is missing.
+  const showActivity = campaignCan(c, ANALYTICS_PERMISSION);
+  const tabs = TABS.filter(
+    (t) => (t !== 'invitations' || showInvitations) && (t !== 'activity' || showActivity),
+  );
   const active = tabs.includes(tab) ? tab : 'overview';
   const setTab = (t: string) =>
     router.replace(
@@ -175,9 +180,11 @@ export function CampaignDetailScreen({ id }: { id: string }) {
         <TabsContent value="creators" className="mt-6">
           <MembersTab campaign={c} />
         </TabsContent>
-        <TabsContent value="activity" className="mt-6">
-          <ActivityTab campaignId={c.id} />
-        </TabsContent>
+        {showActivity && (
+          <TabsContent value="activity" className="mt-6">
+            <ActivityTab campaignId={c.id} />
+          </TabsContent>
+        )}
         <TabsContent value="files" className="mt-6">
           <AssetsTab campaign={c} />
         </TabsContent>

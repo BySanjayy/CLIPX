@@ -10,6 +10,7 @@ import { CursorPagination, EmptyState, Label, PayoutBadge, Select, Skeleton } fr
 import { apiWithMeta } from '@/lib/api';
 import { STATUS_LABEL, VISIBILITY_LABEL, money, whenIst } from './format';
 import {
+  BUDGET_RESTRICTED,
   CampaignStatusBadge,
   LoadError,
   PageHeader,
@@ -184,6 +185,11 @@ export function CampaignListScreen() {
         />
       ) : (
         <>
+          {rows.some((r) => r.budgetRestricted) && (
+            <p className="text-sm text-fg-secondary">
+              Budgets marked “Restricted” are hidden for your role. {BUDGET_RESTRICTED}
+            </p>
+          )}
           <ul className="flex flex-col gap-3" aria-label="Campaigns">
             {rows.map((c) => (
               <li key={c.id}>
@@ -226,7 +232,13 @@ function CampaignRowCard({ c }: { c: OrgCampaignRow }) {
         <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-sm min-[480px]:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-xs text-fg-muted">Requested budget</dt>
-            <dd className="tabular text-fg">{budget ?? 'Not set'}</dd>
+            {c.budgetRestricted ? (
+              <dd className="text-fg-secondary">
+                Restricted<span className="sr-only">. {BUDGET_RESTRICTED}</span>
+              </dd>
+            ) : (
+              <dd className="tabular text-fg">{budget ?? 'Not set'}</dd>
+            )}
           </div>
           <div>
             <dt className="text-xs text-fg-muted">Active creators</dt>

@@ -126,6 +126,8 @@ test('admin featured placements are never paid: no paid option, and the API refu
   const paid = await admin.post('/admin/featured-placements', {
     campaignId: '00000000-0000-4000-8000-000000000000',
     isPaid: true,
+    // Required on every admin change (MS §38, D-035), so the body itself is valid.
+    reason: 'E2E: a paid placement must be refused.',
   });
   expect(paid.status()).toBe(403);
   expect((await paid.json()).error.code).toBe('FEATURE_DISABLED');

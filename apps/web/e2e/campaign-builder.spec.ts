@@ -202,10 +202,10 @@ test('brand builds a campaign in eight steps, admin approves, brand funds (simul
   await admin.goto(`/admin/campaigns/${campaignId}`);
   await expect(admin.getByRole('heading', { name: 'E2E Monsoon Clips' })).toBeVisible();
   await admin.getByRole('button', { name: 'Approve' }).click();
-  await admin
-    .getByRole('dialog', { name: 'Approve this campaign?' })
-    .getByRole('button', { name: 'Approve' })
-    .click();
+  // Every admin decision needs a reason (MS §38, D-035); for approve it is the brand's review note.
+  const approveDialog = admin.getByRole('dialog', { name: 'Approve this campaign?' });
+  await approveDialog.getByLabel(/Review note/).fill('Brief, rights and reward rules checked.');
+  await approveDialog.getByRole('button', { name: 'Approve' }).click();
   const reauth = admin.getByRole('dialog', { name: 'Confirm your password' });
   await expect(reauth).toBeVisible();
   await reauth.getByLabel('Password').fill(PASSWORD);

@@ -119,14 +119,21 @@ function metricValue(key: string, v: MetricValue | undefined): string | null {
   return null;
 }
 
+/** D-035: the dashboard (GET /organizations/:id/dashboard) needs analytics:read. */
+export const DASHBOARD_RESTRICTED =
+  'Dashboard figures are visible to organization owners, admins and analysts.';
+
+const linkCls = `${TAP} inline-flex items-center rounded-control border border-line-control bg-surface px-4 text-sm font-semibold text-fg hover:bg-surface-muted`;
+
 export function BrandDashboard() {
   const org = useActiveOrg();
   const brandSelectId = useId();
   const [brandId, setBrandId] = useState('');
+  const canAnalytics = org.can('analytics:read');
   const brands = useQuery({
     queryKey: ['org-brands', org.orgId, false],
     queryFn: () => api<BrandDto[]>(`/organizations/${org.orgId}/brands`),
-    enabled: !!org.orgId,
+    enabled: !!org.orgId && canAnalytics,
   });
   const dashboard = useQuery({
     queryKey: ['org-dashboard', org.orgId, brandId],
@@ -134,7 +141,7 @@ export function BrandDashboard() {
       api<OrgDashboardDto>(
         `/organizations/${org.orgId}/dashboard${brandId ? `?brandId=${brandId}` : ''}`,
       ),
-    enabled: !!org.orgId,
+    enabled: !!org.orgId && canAnalytics,
   });
 
   if (org.loading) return <Skeleton className="h-64" />;
@@ -145,6 +152,50 @@ export function BrandDashboard() {
         <NoOrganization area="brand" />
       </div>
     );
+
+  const agencyNote = org.orgType === 'agency' && (
+    <Alert tone="info">
+      This is an agency workspace. Client work lives in the{' '}
+      <Link href="/agency" className="font-semibold text-primary-ink underline">
+        agency area
+      </Link>
+      .
+    </Alert>
+  );
+
+  if (!canAnalytics) {
+    return (
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          title="Brand dashboard"
+          description={
+            org.orgName ? `Workspace for ${org.orgName}.` : 'Workspace for your organization.'
+          }
+          actions={
+            <Link href="/brand/campaigns" className={linkCls}>
+              View campaigns
+            </Link>
+          }
+        />
+        {agencyNote}
+        <Card className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold text-fg">Dashboard not available for your role</h2>
+          <p className="text-sm text-fg-secondary">
+            {DASHBOARD_RESTRICTED} You can still open this organization&apos;s campaigns, see their
+            details and work on the tasks your role allows.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/brand/campaigns" className={linkCls}>
+              Go to campaigns
+            </Link>
+            <Link href="/brand/organizations" className={linkCls}>
+              Organizations and roles
+            </Link>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   const d = dashboard.data;
   return (
@@ -157,23 +208,12 @@ export function BrandDashboard() {
             : 'Campaign activity for your organization.'
         }
         actions={
-          <Link
-            href="/brand/campaigns"
-            className={`${TAP} inline-flex items-center rounded-control border border-line-control bg-surface px-4 text-sm font-semibold text-fg hover:bg-surface-muted`}
-          >
+          <Link href="/brand/campaigns" className={linkCls}>
             View campaigns
           </Link>
         }
       />
-      {org.orgType === 'agency' && (
-        <Alert tone="info">
-          This is an agency workspace. Client work lives in the{' '}
-          <Link href="/agency" className="font-semibold text-primary-ink underline">
-            agency area
-          </Link>
-          .
-        </Alert>
-      )}
+      {agencyNote}
       {(brands.data?.length ?? 0) > 1 && (
         <div className="flex max-w-xs flex-col gap-1.5">
           <Label htmlFor={brandSelectId}>Brand</Label>

@@ -7,7 +7,16 @@ import type { CampaignStatus } from '@clipx/contracts';
 import { Card, CursorPagination, EmptyState, Skeleton, cn } from '@clipx/ui';
 import { apiWithMeta } from '@/lib/api';
 import { STATUS_LABEL, human, statusLabel, whenIst } from './format';
-import { LoadError, firstPage, nextPage, prevPage, type CursorState } from './shared';
+import {
+  ACTIVITY_RESTRICTED,
+  ANALYTICS_PERMISSION,
+  LoadError,
+  campaignCan,
+  firstPage,
+  nextPage,
+  prevPage,
+  type CursorState,
+} from './shared';
 import type { ActivityDto, CampaignDetail } from './types';
 
 const ACTION_LABEL: Record<string, string> = {
@@ -127,11 +136,17 @@ const PATH: CampaignStatus[] = [
   'COMPLETED',
 ];
 
-/** Lifecycle position plus dated status changes from the audit trail. */
+/**
+ * Lifecycle position plus dated status changes from the audit trail. The trail needs
+ * analytics:read (D-035); without it the position still shows (from the current status) and
+ * the history is replaced by a short explanation.
+ */
 export function StatusTimeline({ campaign }: { campaign: CampaignDetail }) {
+  const canReadHistory = campaignCan(campaign, ANALYTICS_PERMISSION);
   const q = useQuery({
     queryKey: ['campaign-history', campaign.id],
     queryFn: () => apiWithMeta<ActivityDto[]>(`/campaigns/${campaign.id}/activity?limit=100`),
+    enabled: canReadHistory,
   });
   const rows = q.data?.data ?? [];
   const transitions = rows.filter((a) => {
@@ -212,7 +227,9 @@ export function StatusTimeline({ campaign }: { campaign: CampaignDetail }) {
       )}
       <div>
         <h3 className="text-base font-semibold text-fg">History</h3>
-        {q.isLoading ? (
+        {!canReadHistory ? (
+          <p className="mt-2 text-sm text-fg-secondary">{ACTIVITY_RESTRICTED}</p>
+        ) : q.isLoading ? (
           <Skeleton className="mt-2 h-20 w-full" />
         ) : q.error ? (
           <p className="mt-2 text-sm text-fg-secondary">The history could not be loaded.</p>

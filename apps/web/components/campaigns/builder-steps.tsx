@@ -27,7 +27,15 @@ import {
   money,
   whenIst,
 } from './format';
-import { TAP, errText, isCode, uploadFile } from './shared';
+import {
+  ANALYTICS_PERMISSION,
+  BUDGET_RESTRICTED,
+  TAP,
+  campaignCan,
+  errText,
+  isCode,
+  uploadFile,
+} from './shared';
 import { ruleRows } from './summary';
 import type {
   BrandOption,
@@ -838,10 +846,12 @@ export function RequirementsStep(p: StepProps & { headingRef: React.Ref<HTMLHead
 
 const NOT_CONFIGURED = 'Not configured yet';
 
-function PricingEstimate({ campaignId }: { campaignId: string }) {
+/** GET /campaigns/:id/pricing-estimate needs analytics:read (D-035); never called without it. */
+function PricingEstimate({ campaignId, allowed }: { campaignId: string; allowed: boolean }) {
   const q = useQuery({
     queryKey: ['pricing-estimate', campaignId],
     queryFn: () => api<PricingEstimateDto>(`/campaigns/${campaignId}/pricing-estimate`),
+    enabled: allowed,
   });
   const cell = (c: { status: string; amountMinor: string | null } | undefined) =>
     c && c.status !== 'unconfigured' && c.amountMinor != null
@@ -855,7 +865,9 @@ function PricingEstimate({ campaignId }: { campaignId: string }) {
       <h3 id="pricing-heading" className="text-base font-semibold text-fg">
         Pricing estimate
       </h3>
-      {q.isLoading ? (
+      {!allowed ? (
+        <p className="mt-2 text-sm text-fg-secondary">{BUDGET_RESTRICTED}</p>
+      ) : q.isLoading ? (
         <p className="mt-2 text-sm text-fg-secondary">Loading the estimate…</p>
       ) : q.error ? (
         <p className="mt-2 text-sm text-fg-secondary">
@@ -890,6 +902,7 @@ export function BudgetStep(
   const { form, update, errorFor, campaign, canBudget, readOnly } = p;
   const rows = ruleRows(campaign.rewardModel, campaign.rewardRules);
   const saved = money(campaign.budget.requestedRewardBudgetMinor);
+  const canReadBudget = campaignCan(campaign, ANALYTICS_PERMISSION);
   return (
     <StepFieldset
       ref={p.headingRef}
@@ -899,23 +912,31 @@ export function BudgetStep(
       intro="The reward budget is what you plan to pay creators in total. It is a request: nothing is charged now."
     >
       <StillNeeded status={p.status} />
-      <div className="max-w-md">
-        <TextField
-          id="f-budget"
-          label="Reward budget (₹)"
-          value={form.budget}
-          inputMode="decimal"
-          max={20}
-          readOnly={!canBudget}
-          error={errorFor('requestedRewardBudgetMinor')}
-          hint={
-            canBudget
-              ? `In rupees, for example 50000. Saved: ${saved ?? 'not set'}.`
-              : `Your role can view the reward budget but not change it. Saved: ${saved ?? 'not set'}.`
-          }
-          onChange={(v) => update('requestedRewardBudgetMinor', (f) => ({ ...f, budget: v }))}
-        />
-      </div>
+      {campaign.budget.restricted ? (
+        // D-035: the figure is withheld (null) for this role, so no empty field is shown.
+        <div className="flex max-w-md flex-col gap-1">
+          <p className="text-sm font-medium text-fg">Reward budget</p>
+          <p className="text-sm text-fg-secondary">{BUDGET_RESTRICTED}</p>
+        </div>
+      ) : (
+        <div className="max-w-md">
+          <TextField
+            id="f-budget"
+            label="Reward budget (₹)"
+            value={form.budget}
+            inputMode="decimal"
+            max={20}
+            readOnly={!canBudget}
+            error={errorFor('requestedRewardBudgetMinor')}
+            hint={
+              canBudget
+                ? `In rupees, for example 50000. Saved: ${saved ?? 'not set'}.`
+                : `Your role can view the reward budget but not change it. Saved: ${saved ?? 'not set'}.`
+            }
+            onChange={(v) => update('requestedRewardBudgetMinor', (f) => ({ ...f, budget: v }))}
+          />
+        </div>
+      )}
       <section aria-labelledby="rates-heading" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="rates-heading" className="text-base font-semibold text-fg">
@@ -944,7 +965,7 @@ export function BudgetStep(
           </dl>
         )}
       </section>
-      <PricingEstimate campaignId={campaign.id} />
+      <PricingEstimate campaignId={campaign.id} allowed={canReadBudget} />
     </StepFieldset>
   );
 }

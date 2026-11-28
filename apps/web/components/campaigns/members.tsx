@@ -16,8 +16,11 @@ import {
 import { apiWithMeta } from '@/lib/api';
 import { JOINED_VIA_LABEL, human, whenIst } from './format';
 import {
+  ANALYTICS_PERMISSION,
+  EXPORT_RESTRICTED,
   LoadError,
   TAP,
+  campaignCan,
   downloadExport,
   errText,
   firstPage,
@@ -37,6 +40,8 @@ export function MembersTab({ campaign }: { campaign: CampaignDetail }) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const selectId = useId();
+  // D-035: GET /campaigns/:id/export needs analytics:read, so the action is only offered then.
+  const canExport = campaignCan(campaign, ANALYTICS_PERMISSION);
   const q = useQuery({
     queryKey: ['campaign-creators', campaign.id, status, page.cursor],
     queryFn: () => {
@@ -84,9 +89,13 @@ export function MembersTab({ campaign }: { campaign: CampaignDetail }) {
             ))}
           </Select>
         </div>
-        <Button variant="secondary" className={TAP} loading={exporting} onClick={exportCsv}>
-          <Download className="size-4" aria-hidden /> Export creators (CSV)
-        </Button>
+        {canExport ? (
+          <Button variant="secondary" className={TAP} loading={exporting} onClick={exportCsv}>
+            <Download className="size-4" aria-hidden /> Export creators (CSV)
+          </Button>
+        ) : (
+          <p className="max-w-sm text-sm text-fg-secondary">{EXPORT_RESTRICTED}</p>
+        )}
       </div>
       {exportError && <Alert tone="danger">{exportError}</Alert>}
       {q.isLoading ? (
