@@ -45,8 +45,9 @@ try {
   if (rows[0]?.enc !== 'UTF8') {
     console.warn(
       `WARNING: this cluster uses ${rows[0]?.enc} encoding, so non-Latin-1 text (e.g. Hindi) fails. ` +
-        'It was created before UTF-8 was enforced. To fix it, stop this script, delete .local/pg ' +
-        '(local development data only) and run pnpm db:start, db:migrate and db:seed again.',
+        'It was created before UTF-8 was enforced and is kept as is (D-035). Do not delete or ' +
+        're-create .local/pg without a backup and explicit approval; use a separate UTF-8 cluster ' +
+        '(DEPLOYMENT.md, "Database encoding") for work that needs non-Latin text.',
     );
   }
 } catch {

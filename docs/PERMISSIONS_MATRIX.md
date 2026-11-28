@@ -246,7 +246,7 @@ Thresholds and the "configured" list itself are **Not specified — decision nee
 |---|---|---|---|
 | Pause a campaign | brand moderator allowed | refused (403): lifecycle actions need `campaign:publish` | Decided by D-031; this document is outdated |
 | Cancel a campaign | brand owner only | brand owner, brand admin, agency owner/manager | Decided by D-031; this document is outdated |
-| Campaign budget, activity, export; organization dashboard and activity | refused for moderator and member | allowed (`campaign:read`, `org:read`) | **OPEN** (D-034 item 1) |
-| Risk reviewer suspends a campaign | allowed (§4.2) | refused (403) | **OPEN** (D-034 item 2) |
-| Reason on every admin mutation (§1.6) | required | required for reject and suspend; not taken for approve, reinstate, featured placements, categories, ticket status | **OPEN** (D-034 item 3) |
+| Campaign budget, pricing, analytics, activity, export; organization dashboard and activity | refused for moderator and member | refused (403): these need `analytics:read`; budget figures in campaign detail, list and rule snapshots hidden unless the campaign is public | Resolved by D-035: follows this document |
+| Risk reviewer suspends a campaign | allowed (§4.2) | allowed: `admin:campaigns:suspend`; approve, reject, reinstate refused; may list and open only suspendable or suspended campaigns | Resolved by D-035: follows this document |
+| Reason on every admin mutation (§1.6) | required | required on approve, reject, suspend, reinstate, featured placements, categories, ticket status and assignment (staff replies excluded: the text is the record) | Resolved by D-035: follows this document |
 | Organization analytics | — | matches this document | consistent |

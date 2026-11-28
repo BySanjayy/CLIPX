@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-28 (Session 5, Phase 2 closure audit) |
+| Last updated | 2026-11-28 (Session 6, Phase 2 final decisions D-035) |
 | Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
-| Current phase | **Phase 2 closure audit complete; awaiting the user's decision** on `feat/clipx-marketplace` |
-| Phase status | F5, F12, F13 resolved and tested; OpenAPI complete for implemented routes with a drift test; Phase 1 checkpoint corrected (tag `phase-1-corrected`); acceptance criteria 31 MET, 2 PARTIAL (5: three permission decisions open; 29: manual screen-reader pass not done). |
+| Current phase | **Phase 2 final decisions implemented (D-035); awaiting the user's approval** for merge, release or the next phase, on `feat/clipx-marketplace` |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and manual dark-theme contrast review not done). |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (44 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
-| Uncommitted changes | None after the closure-audit docs commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (48 commits after `phase-1`, not merged, not tagged). No remote; nothing pushed. |
+| Uncommitted changes | None after the D-035 docs commit |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -20,11 +20,27 @@
 |---|---|---|---|
 | Setup | Recovery and tracking docs, requirement inventory, git | COMPLETE | Yes (2026-11-27) |
 | 1 | Foundation, architecture, design system, core infrastructure | COMPLETE (closure-reviewed, tag `phase-1`) | Yes (2026-11-27) |
-| 2 | Core marketplace and user workflows | IMPLEMENTED, closure-audited (31/33 criteria MET, 2 PARTIAL) | Yes (2026-11-27) |
+| 2 | Core marketplace and user workflows | IMPLEMENTED, closure-audited, final decisions applied (32/33 criteria MET, 1 PARTIAL) | Yes (2026-11-27) |
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-28, Phase 2 closure audit, recorded from actual runs)
+## Latest test results (2026-11-28, Session 6 after D-035, recorded from actual runs)
+
+| Suite | Command | Result |
+|---|---|---|
+| Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** (8 m 32 s) |
+| Unit + integration | per package via turbo | **482 passed, 0 failed** (api 348, worker 33, web 26, utilities 22, database 15, config 12, contracts 10, auth 8, integrations 7, ui 1) |
+| D-035 regressions | `apps/api/src/phase2-decisions.integration.test.ts` | **27 passed** (decision 1 reads and budget redaction, decision 2 risk-reviewer suspension, decision 3 reasons; refused attempts write nothing) |
+| Role matrix and tenant isolation | `apps/api/src/role-matrix.integration.test.ts` | pass (rows updated to D-035; one admin row added: 1,031 cells) |
+| E2E | `pnpm test:e2e` with `DATABASE_URL` pointing at a throwaway UTF-8 cluster (scratchpad, port 54331) | **64 passed, 0 failed** (9.8 min; includes permissions-decisions.spec.ts, 3 tests) |
+| OpenAPI | js-yaml parse + $ref/parameter/operationId check; `openapi-drift.test.ts` | parses; 269 operations, 1,790 $refs resolve, 0 duplicate operationIds, 0 undeclared path parameters; drift 4/4 |
+| Formatting | `pnpm format:check` | pass |
+| Local dev database | read-only fingerprint (encoding, 49 tables, row counts, migrations, row digests) before and after | **identical** (WIN1252, 13,037 rows, 3 migrations); never written by this session |
+| Not run | docker-compose, GitHub Actions, real SMTP, Redis, S3, load tests, manual screen-reader pass, manual dark-theme contrast review, any external integration; `pnpm audit` and the Storybook build were not re-run (no dependency or UI-kit change) | — |
+
+Total automated tests: **546 passing, 0 failing** (482 + 64 e2e).
+
+### Earlier results (2026-11-28, Phase 2 closure audit)
 
 | Suite | Command | Result |
 |---|---|---|
@@ -42,7 +58,7 @@ Total automated tests: **515 passing, 0 failing** (454 + 61 e2e).
 
 ## Phase 2 acceptance criteria (after the closure audit, 2026-11-28)
 
-MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **31 MET, 2 PARTIAL, 0 NOT MET.**
+MET = every clause covered by a passing automated test, or changed by an approved decision and tested as decided. **32 MET, 1 PARTIAL, 0 NOT MET** (criterion 5 moved to MET after D-035).
 
 | # | Criterion | Verdict | Evidence / remaining gap |
 |---|---|---|---|
@@ -50,7 +66,7 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 2 | Brand journey e2e | MET | brand-journey.spec.ts: org + brand → 8-step builder (If-Match autosave) → reload restores every field → submit → admin approval with re-auth → labelled simulated funding → publish → scheduling job (run-once CLI) → /discover → pause/resume/close in the UI |
 | 3 | Applicant review e2e | MET | journeys.spec.ts: accept and decline-with-reason in the UI; creator sees both states and notifications |
 | 4 | Persistence read-back | MET | builder-persistence.integration.test.ts: every builder field of all 8 steps from the DB and via GET; applications, memberships, bookmarks, tickets, preferences |
-| 5 | Role matrix | **PARTIAL** | role-matrix.integration.test.ts: 1,016 cells (63 org endpoints × 10 actors, admin review × 15 actors, 149-route isolation sweep). Not MET because three expectations are open decisions (D-034: moderator/member read grants, risk-reviewer suspend, reasons on admin approve/reinstate); the test encodes current behaviour |
+| 5 | Role matrix | MET | role-matrix.integration.test.ts: 1,031 cells (63 org endpoints × 10 actors, 6 admin rows × 15 actors, 149-route isolation sweep) with the user's D-035 decisions as expectations; phase2-decisions.integration.test.ts (27) covers payload redaction, risk-reviewer suspension and reasons; permissions-decisions.spec.ts in the browser |
 | 6 | Tenant isolation / IDOR | MET | role-matrix isolation sweep: 149 org-B :id routes × owner A and A's agency → 404, B rows unchanged |
 | 7 | Agency scope | MET | creators-agency, role-matrix |
 | 8 | Private campaigns | MET | marketplace, security-review (F1, F12) |
@@ -138,20 +154,30 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 6. Defects found and fixed: WIN1252 test databases (Hindi text → 500), invitation and funding audit rows without from/to, Dialog focus trap, sub-44 px targets, disabled pagination without a reason.
 7. Docs: D-033, D-034, STATE_MACHINES C22, PERMISSIONS_MATRIX §8, DEPLOYMENT (UTF-8, boot refusals), ARCHITECTURE, FEATURE_MATRIX, this file, SESSION_HANDOFF.
 
+### Session 6 — 2026-11-28 (Phase 2 final decisions; no Phase 3 work)
+1. Verified state: clean tree on `feat/clipx-marketplace` at `0dc6c76`; `main` = `phase-1` = `a5284cd`; `phase-1-corrected` = `2898245`; disk 6.2 GB free at start, 17 GB at the end (not caused by this work).
+2. Decision 1: `analytics:read` now guards campaign budget, pricing estimate, analytics, budget history, activity and export and the organization dashboard and activity; budget figures hidden from other organization roles in detail, list and rule snapshots unless the campaign is public.
+3. Decision 2: `admin:campaigns:suspend` for risk_reviewer, platform_admin and super_admin; suspend-only holders list and open only suspendable or suspended campaigns.
+4. Decision 3: required trimmed reason on every Phase 2 admin state change, stored in audit `metadata.reason`; refused attempts write nothing.
+5. Decision 4: local dev database preserved and fingerprinted read-only before and after (identical); e2e ran against a throwaway UTF-8 cluster; `db:start` warning no longer advises deletion.
+6. Decision 5: no merge, push, rebase, tag or history change.
+7. UI updated by a delegated agent and reviewed; out-of-scope support-ticket assign buttons it added were removed. OpenAPI updated by a delegated agent and re-validated.
+8. Docs: D-035, PERMISSIONS_MATRIX §8, FEATURE_MATRIX (row notes; counts unchanged), this file, SESSION_HANDOFF.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Phase 2 approval; three permission decisions (D-034: moderator/member read grants, risk-reviewer suspend, reasons on admin approve/reinstate); merge/tag strategy for Phase 2; whether `main` should move to `phase-1-corrected` | User |
+| B-7 | Approval to merge or tag Phase 2 (strategy), and whether `main` should move to `phase-1-corrected`; review of the D-035 implementer choices (risk-reviewer supporting read, creators list kept readable) | User |
 | B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
-| B-10 | Local dev database `.local/pg` is WIN1252: re-create as UTF-8 (deletes local dev data) | User |
+| B-10 | Local dev database `.local/pg` is WIN1252 and preserved (D-035); a UTF-8 conversion is a separate task with a backup and approval plan | User (only if wanted) |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
 | B-9 | No git remote, so CI never ran | User (create remote when ready) |
 
 ## Known defects / limitations
-Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite uses about 45 of the 60 email verifications allowed per IP per hour, so new specs must reuse sessions (`useSession`); the role matrix encodes three behaviours awaiting decision (D-034).
+Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite uses about 49 of the 60 email verifications allowed per IP per hour, so new specs must reuse sessions (`useSession`); e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
 
 ## Exact next action
-**Stop.** The Phase 2 closure audit report has been delivered; wait for the user's explicit decision. Do not start Phase 3, real social integrations, payouts or the ledger.
+**Stop.** The D-035 final report has been delivered; wait for the user's explicit approval before any merge, release or next phase. Do not start Phase 3, real social integrations, payouts or the ledger.
