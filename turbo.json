@@ -4,14 +4,14 @@
   "globalEnv": ["NODE_ENV"],
   "tasks": {
     "build": {
-      "dependsOn": ["^build", "generate"],
+      "dependsOn": ["^build", "^generate", "generate"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "storybook-static/**"],
       "env": ["NEXT_PUBLIC_*", "API_INTERNAL_URL"]
     },
     "generate": { "outputs": ["generated/**"], "cache": false },
-    "dev": { "cache": false, "persistent": true, "dependsOn": ["generate"] },
+    "dev": { "cache": false, "persistent": true, "dependsOn": ["^generate", "generate"] },
     "lint": {},
-    "typecheck": { "dependsOn": ["generate"] },
-    "test": { "dependsOn": ["generate"], "outputs": [] }
+    "typecheck": { "dependsOn": ["^generate", "generate"] },
+    "test": { "dependsOn": ["^generate", "generate"], "outputs": [] }
   }
 }

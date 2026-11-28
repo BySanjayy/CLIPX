@@ -2,7 +2,13 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * E2E against the production builds of web + api (run `pnpm build` first).
- * Needs PostgreSQL: locally `pnpm db:start` (D-015), in CI a service container.
+ * Needs PostgreSQL: locally `pnpm db:start` (D-015), in CI a service container. The suite writes
+ * to the database in DATABASE_URL; point it at a throwaway database to keep local data.
+ *
+ * `pnpm test:e2e` runs two shards, each with freshly started servers: one process cannot run
+ * the whole suite because the API's per-IP limits (D-019: 100 logins per 15 minutes, 60 email
+ * verifications per hour) are not relaxed for tests and a single run reaches them (D-038).
+ * `pnpm --filter @clipx/web test:e2e:single <spec>` runs chosen specs in one invocation.
  */
 export default defineConfig({
   testDir: './e2e',

@@ -1,6 +1,8 @@
 # CLIPX continuous integration (MS §5, docs/TESTING_AND_RELEASE.md).
-# NOTE: written in Phase 1 on a machine without Docker or a GitHub remote, so this
-# workflow has NOT been executed yet. First run happens when a remote is added.
+# NOTE: first executed on GitHub on 2026-11-28 (D-038). Those runs failed in setup: Prisma
+# generate raced the typecheck (fixed in turbo.json) and the Linux embedded-postgres binary was
+# not allowed to install (fixed in package.json). The build and e2e steps have not completed
+# in CI yet.
 name: ci
 
 on:

@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint app components lib",
     "test": "vitest run --passWithNoTests",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test --shard=1/2 && playwright test --shard=2/2",
+    "test:e2e:single": "playwright test"
   },
   "dependencies": {
     "@clipx/config": "workspace:*",
