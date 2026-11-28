@@ -391,9 +391,16 @@ describe('organization dashboard and analytics (MS §14, non-financial)', () => 
     ).toBe(404);
   });
 
-  it('lets every member read the dashboard; outsiders get 404', async () => {
-    const m = await member(org.orgId, 'brand_member');
-    await m.c.get(`${API}/organizations/${org.orgId}/dashboard`).expect(200);
+  // D-035 (PERMISSIONS_MATRIX §4.1 organization_analytics:read): analysts and above only.
+  it('serves the dashboard to analysts, refuses members and moderators; outsiders get 404', async () => {
+    const an = await member(org.orgId, 'brand_analyst');
+    await an.c.get(`${API}/organizations/${org.orgId}/dashboard`).expect(200);
+    for (const role of ['brand_member', 'brand_moderator']) {
+      const m = await member(org.orgId, role);
+      const res = await m.c.get(`${API}/organizations/${org.orgId}/dashboard`);
+      expect(res.status, role).toBe(403);
+      expect(res.body.error.code, role).toBe('PERMISSION_DENIED');
+    }
     expect((await B.c.get(`${API}/organizations/${org.orgId}/dashboard`)).status).toBe(404);
   });
 

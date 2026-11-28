@@ -20,6 +20,7 @@ import type { AppContext } from '../../context';
 import { AppError, parse, requireIfMatch, send } from '../../lib/http';
 import { withIdempotency } from '../../lib/idempotency';
 import { requireOrgAccess } from '../../lib/org-access';
+import { budgetVisibleTo } from '../campaigns/dto';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth';
 import * as agencies from './agencies';
 import { creatorDashboard, recommendations } from './dashboard';
@@ -123,7 +124,7 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
       }),
       req.query,
     );
-    await requireOrgAccess(ctx, req, id, 'campaign:read');
+    const access = await requireOrgAccess(ctx, req, id, 'campaign:read');
     const rows = await ctx.db.campaign.findMany({
       where: {
         organizationId: id,
@@ -152,7 +153,13 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
         visibility: c.visibility,
         rewardModel: c.rewardModel,
         brandName: c.brand?.name ?? null,
-        requestedRewardBudgetMinor: c.requestedRewardBudgetMinor?.toString() ?? null,
+        // D-035: no budget figure for roles without budget access unless guests see it too.
+        ...(budgetVisibleTo(access.permissions, c)
+          ? {
+              requestedRewardBudgetMinor: c.requestedRewardBudgetMinor?.toString() ?? null,
+              budgetRestricted: false,
+            }
+          : { requestedRewardBudgetMinor: null, budgetRestricted: true }),
         startsAt: c.startsAt?.toISOString() ?? null,
         endsAt: c.endsAt?.toISOString() ?? null,
         activeMembers: c._count.members,
@@ -211,10 +218,12 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
   });
 
   // ── Dashboard, analytics, activity (MS §14, §34) ──
+  // D-035 (PERMISSIONS_MATRIX §4.1 organization_analytics:read): owners, admins, analysts and
+  // agency owners/managers (analytics:read); not moderators or members.
   r.get('/:id/dashboard', async (req, res) => {
     const { id } = parse(idParam, req.params);
     const { brandId } = parse(orgDashboardQuerySchema, req.query);
-    await requireOrgAccess(ctx, req, id, 'campaign:read');
+    await requireOrgAccess(ctx, req, id, 'analytics:read');
     if (
       brandId &&
       !(await ctx.db.organizationBrand.findFirst({ where: { id: brandId, organizationId: id } }))
@@ -241,7 +250,7 @@ export function organizationExtrasRoutes(ctx: AppContext): Router {
   r.get('/:id/activity', async (req, res) => {
     const { id } = parse(idParam, req.params);
     const { limit, cursor } = parse(activityQuerySchema, req.query);
-    const access = await requireOrgAccess(ctx, req, id, 'org:read');
+    const access = await requireOrgAccess(ctx, req, id, 'analytics:read');
     const { items, meta } = await orgs.listActivity(ctx, access, limit, cursor);
     send(req, res, 200, items, meta);
   });

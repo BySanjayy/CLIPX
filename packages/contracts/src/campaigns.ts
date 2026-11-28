@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { moneyStringSchema } from './envelope';
+import { adminReasonSchema, moneyStringSchema } from './envelope';
 
 /** MS §18 platforms; only these are enabled for the India launch (TikTok/Facebook/X disabled, REQ-18.04). */
 export const PLATFORMS = ['YOUTUBE', 'INSTAGRAM', 'TIKTOK', 'FACEBOOK', 'X'] as const;
@@ -86,6 +86,25 @@ export const PUBLIC_RESOLVABLE_STATUSES: readonly CampaignStatus[] = [
 ];
 /** States in which creators can join or apply (MS §17 "campaign availability"). */
 export const JOINABLE_STATUSES: readonly CampaignStatus[] = ['ACTIVE'];
+/** States a platform administrator or risk reviewer may suspend from (C17). */
+export const SUSPENDABLE_STATUSES: readonly CampaignStatus[] = [
+  'PENDING_REVIEW',
+  'APPROVED',
+  'FUNDING_REQUIRED',
+  'SCHEDULED',
+  'ACTIVE',
+  'PAUSED',
+  'SUBMISSIONS_CLOSED',
+  'SETTLING',
+];
+/**
+ * D-035: a holder of admin:campaigns:suspend without admin:campaigns:review (risk reviewer)
+ * may see only campaigns it can suspend, plus suspended ones (to confirm the outcome).
+ */
+export const SUSPENSION_VISIBLE_STATUSES: readonly CampaignStatus[] = [
+  ...SUSPENDABLE_STATUSES,
+  'SUSPENDED',
+];
 
 // ───────────── Reward rules per model (MS §15 step 3/5; BR-202 exclusivity) ─────────────
 // Strict objects: a field belonging to another model is rejected, never silently kept.
@@ -201,6 +220,15 @@ export const submitForReviewSchema = z.strictObject({
 export const transitionSchema = z.strictObject({
   expectedVersion: z.number().int().min(1).max(2_147_483_647),
   reason: z.string().trim().max(1000).optional(),
+});
+
+/**
+ * Admin campaign decisions (approve, reject, suspend, reinstate): a reason is required for
+ * every one of them (MS §38, D-035). Brand-side transitions keep transitionSchema.
+ */
+export const adminDecisionSchema = z.strictObject({
+  expectedVersion: z.number().int().min(1).max(2_147_483_647),
+  reason: adminReasonSchema,
 });
 
 export const BUILDER_STEPS = [

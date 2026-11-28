@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { adminReasonSchema } from './envelope';
 
 /**
  * Phase 2 engagement contracts (workstreams f + g): notifications (MS §41),
@@ -138,11 +139,15 @@ export const staffTicketMessageSchema = z.strictObject({
 export const staffTicketStatusSchema = z.strictObject({
   status: z.enum(STAFF_TICKET_STATUSES),
   expectedVersion: z.number().int().min(1).max(2_147_483_647),
+  /** MS §38: recorded in the audit log (staff only; the requester sees the new status). */
+  reason: adminReasonSchema,
 });
 
 export const assignTicketSchema = z.strictObject({
   /** null unassigns. */
   assigneeUserId: z.uuid().nullable(),
+  /** MS §38: recorded in the audit log. */
+  reason: adminReasonSchema,
 });
 
 export const ticketListQuerySchema = z.strictObject({

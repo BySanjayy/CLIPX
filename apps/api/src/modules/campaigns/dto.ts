@@ -1,4 +1,9 @@
-import { SIMULATED_FUNDING_LABEL, type OrgPermission } from '@clipx/contracts';
+import {
+  PUBLIC_RESOLVABLE_STATUSES,
+  SIMULATED_FUNDING_LABEL,
+  type CampaignStatus,
+  type OrgPermission,
+} from '@clipx/contracts';
 import type {
   CampaignGetPayload,
   CampaignRuleVersionModel,
@@ -31,6 +36,24 @@ export async function loadAggregate(db: Db, id: string): Promise<CampaignAggrega
  * null with this availability status, never invented zeros (REQ-10.03, MS §10.3).
  */
 export const PHASE3_AVAILABILITY = 'available_with_tracking_phase_3' as const;
+
+/**
+ * PERMISSIONS_MATRIX §4.1 row "campaign_analytics:read / campaign_budget:read" (D-035): budget
+ * and funding figures belong to owners, admins, analysts and delegated agency owners/managers,
+ * i.e. holders of analytics:read. Other organization roles (moderator, member) see them only
+ * while the campaign is publicly visible, where any guest already sees the same figures.
+ */
+export const BUDGET_READ_PERMISSION: OrgPermission = 'analytics:read';
+
+export function budgetVisibleTo(
+  permissions: ReadonlySet<OrgPermission> | undefined,
+  c: { status: string; visibility: string },
+): boolean {
+  if (permissions?.has(BUDGET_READ_PERMISSION)) return true;
+  return (
+    c.visibility !== 'PRIVATE' && PUBLIC_RESOLVABLE_STATUSES.includes(c.status as CampaignStatus)
+  );
+}
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const money = (v: bigint | null | undefined) => (v == null ? null : v.toString());
@@ -125,6 +148,7 @@ export interface DetailOptions {
  */
 export function toCampaignDto(c: CampaignAggregate, o: DetailOptions) {
   const full = o.access !== 'public';
+  const budgetRestricted = o.access === 'organization' && !budgetVisibleTo(o.permissions, c);
   const base = {
     id: c.id,
     slug: c.slug,
@@ -153,14 +177,16 @@ export function toCampaignDto(c: CampaignAggregate, o: DetailOptions) {
     schedule: scheduleOf(c),
     maxCreators: c.maxCreators,
     applicationQuestions: c.applicationQuestions ?? [],
+    // D-035: null figures with restricted=true for organization roles without budget access.
     budget: {
       currency: c.currency,
-      requestedRewardBudgetMinor: money(c.requestedRewardBudgetMinor),
-      funding: toFundingDto(o.funding),
+      requestedRewardBudgetMinor: budgetRestricted ? null : money(c.requestedRewardBudgetMinor),
+      funding: budgetRestricted ? null : toFundingDto(o.funding),
       committedMinor: null,
       rewardedMinor: null,
       remainingMinor: null,
       availability: PHASE3_AVAILABILITY,
+      restricted: budgetRestricted,
     },
     stats: {
       activeCreators: o.activeCreators,
@@ -199,7 +225,26 @@ export function toCampaignDto(c: CampaignAggregate, o: DetailOptions) {
   };
 }
 
-export function toRuleVersionDto(v: CampaignRuleVersionModel, includeAuthor: boolean) {
+/** The frozen snapshot without budget figures (D-035, organization roles without budget access). */
+function withoutBudget(snapshot: unknown) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const snap = snapshot as Record<string, unknown>;
+  const budget = (snap.budget ?? {}) as Record<string, unknown>;
+  return {
+    ...snap,
+    budget: {
+      currency: budget.currency ?? null,
+      requestedRewardBudgetMinor: null,
+      restricted: true,
+    },
+  };
+}
+
+export function toRuleVersionDto(
+  v: CampaignRuleVersionModel,
+  includeAuthor: boolean,
+  hideBudget = false,
+) {
   return {
     id: v.id,
     campaignId: v.campaignId,
@@ -207,7 +252,7 @@ export function toRuleVersionDto(v: CampaignRuleVersionModel, includeAuthor: boo
     rewardModel: v.rewardModel,
     contentType: v.contentType,
     visibility: v.visibility,
-    snapshot: v.snapshot,
+    snapshot: hideBudget ? withoutBudget(v.snapshot) : v.snapshot,
     createdAt: v.createdAt.toISOString(),
     ...(includeAuthor ? { createdById: v.createdById } : {}),
   };

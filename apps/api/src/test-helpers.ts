@@ -32,7 +32,7 @@ export interface TestClient {
   get(url: string): request.Test;
   post(url: string, body?: object, extra?: Record<string, string>): request.Test;
   patch(url: string, body: object, extra?: Record<string, string>): request.Test;
-  del(url: string): request.Test;
+  del(url: string, body?: object): request.Test;
 }
 
 export async function setupApi(extraEnv: Record<string, string> = {}): Promise<ApiHarness> {
@@ -71,7 +71,8 @@ export async function setupApi(extraEnv: Record<string, string> = {}): Promise<A
             .patch(url)
             .set({ ...hdr, ...extra })
             .send(body),
-        del: (url) => agent.delete(url).set(hdr),
+        del: (url, body) =>
+          body ? agent.delete(url).set(hdr).send(body) : agent.delete(url).set(hdr),
       };
     },
     async registerVerifiedUser(email, extra = {}) {

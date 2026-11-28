@@ -11,6 +11,7 @@ import {
   createCampaignInvitationSchema,
   discoveryQuerySchema,
   featuredPlacementCreateSchema,
+  featuredPlacementRemoveSchema,
   featuredPlacementListQuerySchema,
   invitationListQuerySchema,
   joinCampaignSchema,
@@ -228,7 +229,8 @@ export function adminMarketplaceRoutes(ctx: AppContext): Router {
 
   r.delete('/featured-placements/:id', featured, recent, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    send(req, res, 200, await admin.removeFeatured(ctx, req, id));
+    const { reason } = parse(featuredPlacementRemoveSchema, req.body ?? {});
+    send(req, res, 200, await admin.removeFeatured(ctx, req, id, reason));
   });
 
   r.get('/categories', categories, async (req, res) => {

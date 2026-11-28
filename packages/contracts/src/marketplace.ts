@@ -7,6 +7,7 @@ import {
   type Platform,
   type RewardModel,
 } from './campaigns';
+import { adminReasonSchema } from './envelope';
 
 /**
  * Phase 2 marketplace contracts: discovery cards, joining (MS §17), applications
@@ -163,7 +164,12 @@ export const featuredPlacementCreateSchema = z.strictObject({
   endsAt: isoDate.nullable().optional(),
   /** Paid placements are FEATURE_GATED (`placements.paid`, D-003); only `false` is accepted. */
   isPaid: z.boolean().optional(),
+  /** MS §38: recorded in the audit log. */
+  reason: adminReasonSchema,
 });
+
+/** DELETE /admin/featured-placements/:id body (MS §38 reason). */
+export const featuredPlacementRemoveSchema = z.strictObject({ reason: adminReasonSchema });
 
 export const featuredPlacementListQuerySchema = z.strictObject({
   include: z.enum(['live', 'all']).default('live'),
@@ -181,17 +187,23 @@ export const categoryCreateSchema = z.strictObject({
   name: z.string().trim().min(2).max(80),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
   isActive: z.boolean().default(true),
+  /** MS §38: recorded in the audit log, not stored on the category. */
+  reason: adminReasonSchema,
 });
 
 /** Slugs are immutable (they appear in discovery URLs); name, order and activity can change. */
 export const categoryUpdateSchema = z
   .strictObject({
-    name: z.string().trim().min(2).max(80),
-    sortOrder: z.number().int().min(0).max(10_000),
-    isActive: z.boolean(),
+    name: z.string().trim().min(2).max(80).optional(),
+    sortOrder: z.number().int().min(0).max(10_000).optional(),
+    isActive: z.boolean().optional(),
+    /** MS §38: recorded in the audit log, not stored on the category. */
+    reason: adminReasonSchema,
   })
-  .partial()
-  .refine((v) => Object.keys(v).length > 0, 'Provide at least one field to change');
+  .refine(
+    (v) => v.name !== undefined || v.sortOrder !== undefined || v.isActive !== undefined,
+    'Provide at least one field to change',
+  );
 
 export const sandboxConnectionCreateSchema = z.strictObject({
   platform: z.enum(PLATFORMS),

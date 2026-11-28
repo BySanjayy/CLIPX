@@ -2,11 +2,13 @@
  * Phase 2 role matrix and tenant isolation (acceptance criteria 5 and 6).
  *
  * Every expected outcome is written out per cell below; nothing is computed from the RBAC
- * functions the API uses. Sources: D-031 (X18 role grants, agency delegation), the role
- * catalogue in packages/contracts/src/rbac.ts and AGENCY_DELEGATED_PERMISSIONS in
- * apps/api/src/lib/org-access.ts. Where docs/PERMISSIONS_MATRIX.md (a Phase 1 [P] proposal)
- * says otherwise, the case name carries "PM:" with the proposal's value; the later, accepted
- * D-031 / rbac.ts grant is the expectation.
+ * functions the API uses. Sources: D-031 (X18 role grants, agency delegation), D-035 (the
+ * user's Phase 2 permission decisions: docs/PERMISSIONS_MATRIX.md §4.1 governs campaign
+ * budget/analytics/activity/export and organization dashboard/activity reads; §4.2 lets a risk
+ * reviewer suspend campaigns; every admin decision needs a reason), the role catalogue in
+ * packages/contracts/src/rbac.ts and AGENCY_DELEGATED_PERMISSIONS in
+ * apps/api/src/lib/org-access.ts. Where docs/PERMISSIONS_MATRIX.md still differs (pause and
+ * cancel, decided by D-031), the case name carries "PM:" with the document's value.
  *
  * Outcome tokens: 200/201/204 = allowed with that exact status; 401 AUTH_REQUIRED;
  * 403 PERMISSION_DENIED; 404 NOT_FOUND (non-members, no existence leak); FD = 403
@@ -303,6 +305,9 @@ describe('campaign endpoints x roles (criterion 5)', () => {
   //                                    own adm mod ana mem agO agM cre oth anon
   const ALLOW_WRITE = /*             */ '200 200 403 403 403 200 200 404 404 401';
   const ALLOW_READ = /*              */ '200 200 200 200 200 200 200 404 404 401';
+  // D-035 / PERMISSIONS_MATRIX §4.1 campaign_budget:read and campaign_analytics:read:
+  // owner, admin, analyst and delegated agencies; moderator and member are refused.
+  const ANALYTICS_READ = /*          */ '200 200 403 200 403 200 200 404 404 401';
 
   const cases: Case<ActorKey>[] = [
     {
@@ -468,25 +473,28 @@ describe('campaign endpoints x roles (criterion 5)', () => {
       prepare: shared,
       call: (c, s) => c.get(`${CAMPAIGNS}/${s.id}/rules`),
     },
-    ...(
-      [
-        ['builder-status', ''],
-        ['rule-versions', ''],
-        ['budget', ' (PM: campaign_budget:read not for moderator/member)'],
-        ['pricing-estimate', ''],
-        ['creators', ''],
-        ['activity', ' (PM: campaign_analytics:read not for moderator/member)'],
-        ['export', ' (PM: campaign_analytics:read not for moderator/member)'],
-      ] as const
-    ).map(([path, note]): Case<ActorKey> => ({
-      name: `GET /campaigns/:id/${path} (campaign:read)${note}`,
+    ...['builder-status', 'rule-versions', 'creators'].map((path): Case<ActorKey> => ({
+      name: `GET /campaigns/:id/${path} (campaign:read)`,
       expect: ALLOW_READ,
       prepare: shared,
       call: (c, s) => c.get(`${CAMPAIGNS}/${s.id}/${path}`),
     })),
+    ...(
+      [
+        ['budget', 'campaign_budget:read'],
+        ['pricing-estimate', 'campaign_budget:read'],
+        ['activity', 'campaign_analytics:read'],
+        ['export', 'campaign_analytics:read'],
+      ] as const
+    ).map(([path, pm]): Case<ActorKey> => ({
+      name: `GET /campaigns/:id/${path} (analytics:read; PM: ${pm}, D-035)`,
+      expect: ANALYTICS_READ,
+      prepare: shared,
+      call: (c, s) => c.get(`${CAMPAIGNS}/${s.id}/${path}`),
+    })),
     ...['analytics', 'budget-history'].map((path): Case<ActorKey> => ({
-      name: `GET /campaigns/:id/${path} (campaign:read, then Phase 3 FEATURE_DISABLED)`,
-      expect: 'FD FD FD FD FD FD FD 404 404 401',
+      name: `GET /campaigns/:id/${path} (analytics:read, then Phase 3 FEATURE_DISABLED; D-035)`,
+      expect: 'FD FD 403 FD 403 FD FD 404 404 401',
       prepare: shared,
       call: (c, s) => c.get(`${CAMPAIGNS}/${s.id}/${path}`),
     })),
@@ -734,8 +742,8 @@ describe('organization endpoints x roles (criterion 5)', () => {
       call: (c, s) => c.del(`${O(s)}/creator-lists/${s.sub}/items/${applicant.userId}`),
     },
     {
-      name: 'GET /organizations/:id/dashboard (campaign:read; PM: not for moderator/member)',
-      expect: READ,
+      name: 'GET /organizations/:id/dashboard (analytics:read; PM: organization_analytics:read, D-035)',
+      expect: '200 200 403 200 403 200 200 404 404 401',
       prepare: org,
       call: (c, s) => c.get(`${O(s)}/dashboard`),
     },
@@ -746,8 +754,8 @@ describe('organization endpoints x roles (criterion 5)', () => {
       call: (c, s) => c.get(`${O(s)}/analytics`),
     },
     {
-      name: 'GET /organizations/:id/activity (org:read; PM: not for moderator/member)',
-      expect: READ,
+      name: 'GET /organizations/:id/activity (analytics:read; PM: organization_analytics:read, D-035)',
+      expect: '200 200 403 200 403 200 200 404 404 401',
       prepare: org,
       call: (c, s) => c.get(`${O(s)}/activity`),
     },
@@ -889,29 +897,36 @@ describe('admin campaign review x roles (criterion 5, C2 conflict of interest)',
     };
   }, 120_000);
 
-  const review = (decision: string, reason?: string) => (c: TestClient, s: State) =>
-    c.post(`${ADMIN}/${s.id}/${decision}`, {
-      expectedVersion: s.version,
-      ...(reason ? { reason } : {}),
-    });
+  // D-035: every decision carries a reason (missing or blank is covered by
+  // phase2-decisions.integration.test.ts).
+  const review = (decision: string, reason: string) => (c: TestClient, s: State) =>
+    c.post(`${ADMIN}/${s.id}/${decision}`, { expectedVersion: s.version, reason });
 
   // Columns: own adm mod ana mem agO agM cre oth anon | reviewer insider agencyInsider stale risk
-  // PM §4.2 grants risk reviewers campaign suspension; rbac.ts gives them no admin:campaigns:review.
+  // D-035 (PM §4.2): a risk reviewer may suspend (admin:campaigns:suspend) but not approve,
+  // reject or reinstate (admin:campaigns:review).
   const DECIDE = '403 403 403 403 403 403 403 403 403 401 200 COI COI RA 403';
+  const SUSPEND = '403 403 403 403 403 403 403 403 403 401 200 COI COI RA 200';
 
   const cases: Case<AdminActorKey>[] = [
     {
-      name: 'GET /admin/campaigns review queue (admin:campaigns:review)',
-      expect: '403 403 403 403 403 403 403 403 403 401 200 200 200 200 403',
+      name: 'GET /admin/campaigns review queue (review, or suspend for suspendable states; D-035)',
+      expect: '403 403 403 403 403 403 403 403 403 401 200 200 200 200 200',
       prepare: async () => st(''),
       call: (c) => c.get(`${ADMIN}?status=PENDING_REVIEW`),
+    },
+    {
+      name: 'GET /admin/campaigns?status=REJECTED (review only; not a suspendable state)',
+      expect: '403 403 403 403 403 403 403 403 403 401 200 200 200 200 403',
+      prepare: async () => st(''),
+      call: (c) => c.get(`${ADMIN}?status=REJECTED`),
     },
     {
       name: 'POST /admin/campaigns/:id/approve',
       expect: DECIDE,
       prepare: async () =>
         stateOf(await campaignA({ status: 'PENDING_REVIEW', ruleVersion: false })),
-      call: review('approve'),
+      call: review('approve', 'Meets the campaign policy'),
     },
     {
       name: 'POST /admin/campaigns/:id/reject',
@@ -921,8 +936,8 @@ describe('admin campaign review x roles (criterion 5, C2 conflict of interest)',
       call: review('reject', 'Missing disclosure'),
     },
     {
-      name: 'POST /admin/campaigns/:id/suspend (PM: risk reviewer may suspend)',
-      expect: DECIDE,
+      name: 'POST /admin/campaigns/:id/suspend (admin:campaigns:suspend; risk reviewer allowed, D-035)',
+      expect: SUSPEND,
       prepare: async () => stateOf(await campaignA({ status: 'ACTIVE' })),
       call: review('suspend', 'Reported content'),
     },

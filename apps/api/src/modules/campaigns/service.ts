@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   ENABLED_PLATFORMS,
   EDITABLE_STATUSES,
+  SUSPENDABLE_STATUSES,
   canTransition,
   type CampaignDraftPatch,
   type CampaignStatus,
@@ -675,16 +676,7 @@ export const BRAND_CANCELLABLE: readonly CampaignStatus[] = [
   'PAUSED',
   'SUBMISSIONS_CLOSED',
 ];
-export const SUSPENDABLE: readonly CampaignStatus[] = [
-  'PENDING_REVIEW',
-  'APPROVED',
-  'FUNDING_REQUIRED',
-  'SCHEDULED',
-  'ACTIVE',
-  'PAUSED',
-  'SUBMISSIONS_CLOSED',
-  'SETTLING',
-];
+export const SUSPENDABLE: readonly CampaignStatus[] = SUSPENDABLE_STATUSES;
 
 export async function currentBuilderStatus(db: Tx | PrismaClient, id: string, now = new Date()) {
   const agg = await loadAggregate(db, id);
@@ -1089,15 +1081,18 @@ export async function adminDecision(
   actor: Actor,
   c: Campaign,
   decision: 'approve' | 'reject' | 'suspend' | 'reinstate',
-  input: { expectedVersion: number; reason?: string },
+  input: { expectedVersion: number; reason: string },
 ) {
-  await assertIndependentReviewer(ctx, tx, actor.userId, c);
-  const reason = input.reason?.trim() || null;
-  if ((decision === 'reject' || decision === 'suspend') && !reason) {
+  // MS §38 / D-035: every admin decision records a reason. The route validates the body with
+  // adminDecisionSchema; this check also protects other callers (dev seed). Nothing is
+  // written before it, so a refused decision leaves no audit record.
+  const reason = input.reason?.trim() ?? '';
+  if (!reason) {
     throw new AppError('VALIDATION_FAILED', 'A reason is required.', {
-      fields: { reason: 'Required' },
+      fields: { reason: 'Enter a reason' },
     });
   }
+  await assertIndependentReviewer(ctx, tx, actor.userId, c);
   const base = { expectedVersion: input.expectedVersion, reason, actorType: 'admin' as const };
   let result: { from: CampaignStatus; to: CampaignStatus; version: number };
   let title: string;

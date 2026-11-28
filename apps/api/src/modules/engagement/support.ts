@@ -645,7 +645,7 @@ export function adminSupportRoutes(ctx: AppContext): Router {
         actorType: 'admin',
         before: { status: t.status, version: t.version },
         after: { status: updated.status, version: updated.version },
-        metadata: { from: t.status, to: updated.status },
+        metadata: { from: t.status, to: updated.status, reason: input.reason },
       });
       return staffTicketDto(tx, updated);
     });
@@ -675,7 +675,11 @@ export function adminSupportRoutes(ctx: AppContext): Router {
         actorType: 'admin',
         before: { assigneeId: t.assigneeId },
         after: { assigneeId: updated.assigneeId },
-        metadata: { fromAssigneeId: t.assigneeId, toAssigneeId: updated.assigneeId },
+        metadata: {
+          fromAssigneeId: t.assigneeId,
+          toAssigneeId: updated.assigneeId,
+          reason: input.reason,
+        },
       });
       return staffTicketDto(tx, updated);
     });

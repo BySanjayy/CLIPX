@@ -1,9 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { CAMPAIGN_STATUSES, pageQuerySchema, transitionSchema } from '@clipx/contracts';
+import {
+  CAMPAIGN_STATUSES,
+  SUSPENSION_VISIBLE_STATUSES,
+  adminDecisionSchema,
+  pageQuerySchema,
+} from '@clipx/contracts';
 import type { AppContext } from '../../context';
 import { requireCapability } from '../../lib/capabilities';
 import { AppError, iso, parse, send } from '../../lib/http';
+import { hasPlatformPermission } from '../../lib/org-access';
 import { withIdempotency } from '../../lib/idempotency';
 import { requireAuth, requirePlatformPermission, requireRecentAuth } from '../../middleware/auth';
 import { campaignDetail } from './detail';
@@ -22,16 +28,34 @@ const queueQuery = pageQuerySchema
   .strict();
 
 /**
- * Admin campaign review (MS §38, D-026), mounted at /api/v1/admin/campaigns.
+ * Admin campaign review (MS §38, D-026, D-035), mounted at /api/v1/admin/campaigns.
  * Mutations: ADMIN_APPROVALS_ENABLED gate first (off = 403 FEATURE_DISABLED), then the
- * admin:campaigns:review permission, then recent re-authentication (D-019). Reviewers who
- * belong to the campaign's organization are refused (conflict of interest).
+ * permission (approve, reject, reinstate: admin:campaigns:review; suspend:
+ * admin:campaigns:suspend), then recent re-authentication (D-019), then the body (a reason is
+ * required for every decision). Staff who belong to the campaign's organization are refused
+ * (conflict of interest).
  */
 export function adminCampaignRoutes(ctx: AppContext): Router {
   const r = Router();
 
-  r.get('/', requireAuth, requirePlatformPermission('admin:campaigns:review'), async (req, res) => {
+  // Reviewers see every non-draft state. A suspend-only holder (risk reviewer, D-035) sees
+  // only the states it can suspend from, plus SUSPENDED; any other filter is refused.
+  const canList = (req: Parameters<typeof hasPlatformPermission>[0]) =>
+    hasPlatformPermission(req, 'admin:campaigns:review') ||
+    hasPlatformPermission(req, 'admin:campaigns:suspend');
+  r.get('/', requireAuth, async (req, res) => {
+    if (!canList(req)) throw new AppError('PERMISSION_DENIED');
     const { limit, cursor, status } = parse(queueQuery, req.query);
+    if (
+      !hasPlatformPermission(req, 'admin:campaigns:review') &&
+      !SUSPENSION_VISIBLE_STATUSES.includes(status)
+    ) {
+      throw new AppError(
+        'PERMISSION_DENIED',
+        'Your role can only see campaigns that can be suspended or are suspended.',
+        { allowedStatuses: SUSPENSION_VISIBLE_STATUSES },
+      );
+    }
     const rows = await ctx.db.campaign.findMany({
       where: { status, deletedAt: null },
       include: {
@@ -67,19 +91,21 @@ export function adminCampaignRoutes(ctx: AppContext): Router {
     );
   });
 
-  const guards = [
+  const guardsFor = (decision: 'approve' | 'reject' | 'suspend' | 'reinstate') => [
     requireCapability(ctx, 'ADMIN_APPROVALS_ENABLED', null, 'disabled'),
-    requirePlatformPermission('admin:campaigns:review'),
+    requirePlatformPermission(
+      decision === 'suspend' ? 'admin:campaigns:suspend' : 'admin:campaigns:review',
+    ),
     requireRecentAuth(ctx),
   ];
   for (const decision of ['approve', 'reject', 'suspend', 'reinstate'] as const) {
-    r.post(`/:id/${decision}`, ...guards, async (req, res) => {
+    r.post(`/:id/${decision}`, ...guardsFor(decision), async (req, res) => {
       const { id } = parse(idParam, req.params);
       const c = await ctx.db.campaign.findFirst({
         where: { id, deletedAt: null, status: { not: 'DRAFT' } },
       });
       if (!c) throw new AppError('NOT_FOUND');
-      const body = parse(transitionSchema, req.body ?? {});
+      const body = parse(adminDecisionSchema, req.body ?? {});
       const result = await withIdempotency(
         ctx,
         req,

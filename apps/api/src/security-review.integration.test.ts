@@ -360,6 +360,7 @@ describe('F10 + F11: agency ties', () => {
     await adminClient.post('/api/v1/auth/reauthenticate', { password: PASSWORD }).expect(200);
     const feature = await adminClient.post('/api/v1/admin/featured-placements', {
       campaignId: c.id,
+      reason: 'Editorial pick',
     });
     expect(feature.status).toBe(403);
     expect(feature.body.error.code).toBe('PERMISSION_DENIED');

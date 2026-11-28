@@ -116,6 +116,7 @@ export async function createFeatured(
         endsAt: endsAt ? iso(endsAt) : null,
         isPaid: false,
       },
+      metadata: { reason: input.reason },
     });
     return placementDto(created);
   });
@@ -125,6 +126,7 @@ export async function removeFeatured(
   ctx: AppContext,
   req: Request,
   id: string,
+  reason: string,
 ): Promise<FeaturedPlacementDto> {
   const existing = await ctx.db.featuredPlacement.findUnique({
     where: { id },
@@ -144,6 +146,8 @@ export async function removeFeatured(
       organizationId: existing.campaign.organizationId,
       actorType: 'admin',
       before: { campaignId: existing.campaignId, removedAt: null },
+      after: { campaignId: existing.campaignId, removed: true },
+      metadata: { reason },
     });
     return placementDto(
       await tx.featuredPlacement.findUniqueOrThrow({ where: { id }, include: placementInclude }),
@@ -175,10 +179,11 @@ export async function createCategory(
   req: Request,
   input: z.infer<typeof categoryCreateSchema>,
 ): Promise<CategoryDto> {
+  const { reason, ...data } = input;
   return ctx.db.$transaction(async (tx) => {
     let created: CampaignCategoryModel;
     try {
-      created = await tx.campaignCategory.create({ data: input });
+      created = await tx.campaignCategory.create({ data });
     } catch (e) {
       if (isUniqueViolation(e)) throw new AppError('CONFLICT', 'A category with this slug exists.');
       throw e;
@@ -189,6 +194,7 @@ export async function createCategory(
       entityId: created.id,
       actorType: 'admin',
       after: categoryDto(created) as unknown as Prisma.InputJsonObject,
+      metadata: { reason },
     });
     return categoryDto(created);
   });
@@ -202,8 +208,9 @@ export async function updateCategory(
 ): Promise<CategoryDto> {
   const before = await ctx.db.campaignCategory.findUnique({ where: { id } });
   if (!before) throw new AppError('NOT_FOUND');
+  const { reason, ...data } = input;
   return ctx.db.$transaction(async (tx) => {
-    const updated = await tx.campaignCategory.update({ where: { id }, data: input });
+    const updated = await tx.campaignCategory.update({ where: { id }, data });
     await audit(tx, req, {
       action: 'campaign_category.updated',
       entityType: 'campaign_category',
@@ -211,6 +218,7 @@ export async function updateCategory(
       actorType: 'admin',
       before: categoryDto(before) as unknown as Prisma.InputJsonObject,
       after: categoryDto(updated) as unknown as Prisma.InputJsonObject,
+      metadata: { reason },
     });
     return categoryDto(updated);
   });

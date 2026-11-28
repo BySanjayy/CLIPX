@@ -299,10 +299,11 @@ describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
         ...ACCEPT,
       }),
     );
-    res = await adminAction(s.id, 'approve', versionOf(res)); // no reason given
+    // D-035: approval needs a reason; it is recorded trimmed.
+    res = await adminAction(s.id, 'approve', versionOf(res), '  Meets the campaign policy  ');
     await audited(res, 'campaign.approved', s.id, {
       actorType: 'admin',
-      metadata: { from: 'PENDING_REVIEW', to: 'APPROVED', reason: null },
+      metadata: { from: 'PENDING_REVIEW', to: 'APPROVED', reason: 'Meets the campaign policy' },
     });
     await ok(owner.client.post(`${CAMPAIGNS}/${s.id}/sandbox-funding`, {}, idem()), 201);
     res = await brandAction(s.id, 'schedule', versionOf(res));
@@ -366,13 +367,13 @@ describe('campaign lifecycle and admin decisions (STATE_MACHINES §1)', () => {
       actorType: 'admin',
       metadata: { from: 'PENDING_REVIEW', to: 'SUSPENDED', reason: 'Reported by a creator' },
     });
-    res = await adminAction(d.id, 'reinstate', versionOf(res)); // reason optional
+    res = await adminAction(d.id, 'reinstate', versionOf(res), 'Report was unfounded'); // D-035
     await audited(res, 'campaign.reinstated', d.id, {
       actorUserId: reviewer.userId,
       actorType: 'admin',
       before: { status: 'SUSPENDED' },
       after: { status: 'PENDING_REVIEW' },
-      metadata: { from: 'SUSPENDED', to: 'PENDING_REVIEW', reason: null },
+      metadata: { from: 'SUSPENDED', to: 'PENDING_REVIEW', reason: 'Report was unfounded' },
     });
   });
 });
@@ -679,7 +680,10 @@ describe('other admin actions and ticket transitions', () => {
   it('records featured placement create/remove and category create/update as admin actions', async () => {
     const live = await makeCampaign(h, owner, { status: 'ACTIVE' });
     const created = await ok(
-      reviewer.client.post(`${API}/admin/featured-placements`, { campaignId: live.id }),
+      reviewer.client.post(`${API}/admin/featured-placements`, {
+        campaignId: live.id,
+        reason: 'Strong launch week',
+      }),
       201,
     );
     const placementId = created.body.data.id as string;
@@ -688,34 +692,48 @@ describe('other admin actions and ticket transitions', () => {
       actorType: 'admin',
       organizationId: owner.orgId,
       after: { campaignId: live.id, isPaid: false },
+      metadata: { reason: 'Strong launch week' },
     });
     const removed = await ok(
-      reviewer.client.del(`${API}/admin/featured-placements/${placementId}`),
+      reviewer.client.del(`${API}/admin/featured-placements/${placementId}`, {
+        reason: 'Rotation ended',
+      }),
     );
     await audited(removed, 'featured_placement.removed', placementId, {
       actorUserId: reviewer.userId,
       actorType: 'admin',
       before: { campaignId: live.id, removedAt: null },
+      after: { campaignId: live.id, removed: true },
+      metadata: { reason: 'Rotation ended' },
     });
 
     const slug = `audit-cat-${uniq()}`;
     const cat = await ok(
-      reviewer.client.post(`${API}/admin/categories`, { slug, name: 'Audit Category' }),
+      reviewer.client.post(`${API}/admin/categories`, {
+        slug,
+        name: 'Audit Category',
+        reason: 'Requested by brands',
+      }),
       201,
     );
     await audited(cat, 'campaign_category.created', cat.body.data.id, {
       actorUserId: reviewer.userId,
       actorType: 'admin',
       after: { slug, name: 'Audit Category', isActive: true },
+      metadata: { reason: 'Requested by brands' },
     });
     const upd = await ok(
-      reviewer.client.patch(`${API}/admin/categories/${cat.body.data.id}`, { isActive: false }),
+      reviewer.client.patch(`${API}/admin/categories/${cat.body.data.id}`, {
+        isActive: false,
+        reason: 'Merged into Gaming',
+      }),
     );
     await audited(upd, 'campaign_category.updated', cat.body.data.id, {
       actorUserId: reviewer.userId,
       actorType: 'admin',
       before: { isActive: true },
       after: { isActive: false },
+      metadata: { reason: 'Merged into Gaming' },
     });
   });
 
@@ -738,6 +756,7 @@ describe('other admin actions and ticket transitions', () => {
       reviewer.client.post(`${API}/admin/support/tickets/${id}/status`, {
         status: 'PENDING_USER',
         expectedVersion: 1,
+        reason: 'Asked for the old handle',
       }),
     );
     await audited(staff, 'support_ticket.status_changed', id, {
@@ -745,7 +764,7 @@ describe('other admin actions and ticket transitions', () => {
       actorType: 'admin',
       before: { status: 'OPEN', version: 1 },
       after: { status: 'PENDING_USER', version: 2 },
-      metadata: { from: 'OPEN', to: 'PENDING_USER' },
+      metadata: { from: 'OPEN', to: 'PENDING_USER', reason: 'Asked for the old handle' },
     });
     const reply = await ok(
       fan.client.post(`${API}/support/tickets/${id}/messages`, { body: 'Here is more detail.' }),

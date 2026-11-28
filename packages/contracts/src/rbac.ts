@@ -78,6 +78,7 @@ export const PLATFORM_PERMISSIONS = [
   'finance:adjustment:approve',
   'finance:payout:approve',
   'admin:campaigns:review',
+  'admin:campaigns:suspend',
   'admin:featured:manage',
   'admin:categories:manage',
 ] as const;
@@ -128,7 +129,15 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformRole, readonly PlatformPe
     'finance:adjustment:approve',
     'finance:payout:approve',
   ],
-  risk_reviewer: ['admin:access', 'admin:users:read', 'risk:review', 'kyc:documents:reveal'],
+  // PERMISSIONS_MATRIX §4.2 (D-035): a risk reviewer may suspend campaigns, but not approve,
+  // reject or reinstate them (admin:campaigns:review).
+  risk_reviewer: [
+    'admin:access',
+    'admin:users:read',
+    'risk:review',
+    'kyc:documents:reveal',
+    'admin:campaigns:suspend',
+  ],
   platform_admin: [
     'admin:access',
     'admin:users:read',
@@ -139,6 +148,7 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<PlatformRole, readonly PlatformPe
     'admin:flags:manage',
     'admin:settings:manage',
     'admin:campaigns:review',
+    'admin:campaigns:suspend',
     'admin:featured:manage',
     'admin:categories:manage',
   ],

@@ -117,7 +117,10 @@ async function pendingReview(extra: object = {}): Promise<Detail> {
 
 async function approved(extra: object = {}): Promise<Detail> {
   const p = await pendingReview(extra);
-  const a = await reviewer.post(`${ADMIN}/${p.id}/approve`, { expectedVersion: p.version });
+  const a = await reviewer.post(`${ADMIN}/${p.id}/approve`, {
+    expectedVersion: p.version,
+    reason: 'Meets the campaign policy',
+  });
   expect(a.status, JSON.stringify(a.body)).toBe(200);
   return a.body.data;
 }
@@ -459,6 +462,8 @@ describe('visibility and tenant isolation', () => {
       rewardedMinor: null,
       remainingMinor: null,
       availability: 'available_with_tracking_phase_3',
+      // D-035: guests always see the public budget; only organization roles can be restricted.
+      restricted: false,
     });
     expect(d.stats).toEqual({
       activeCreators: 0,
@@ -593,7 +598,9 @@ describe('admin review (C2-C4, C17, C18; D-026)', () => {
     expect(full.body.data.viewer.access).toBe('reviewer');
     const draft = await create(owner, 'Reviewer cannot see');
     await reviewer.get(`${BASE}/${draft.id}`).expect(404);
-    await reviewer.post(`${ADMIN}/${draft.id}/approve`, { expectedVersion: 1 }).expect(404);
+    await reviewer
+      .post(`${ADMIN}/${draft.id}/approve`, { expectedVersion: 1, reason: 'Checked' })
+      .expect(404);
   });
 
   it('approves into FUNDING_REQUIRED when not funded, with audit, outbox and a notification', async () => {
@@ -685,7 +692,10 @@ describe('admin review (C2-C4, C17, C18; D-026)', () => {
     const p = await pendingReview();
     const stale = await h.registerVerifiedUser('reviewer-stale@example.com');
     await h.grantPlatformRole('reviewer-stale@example.com', 'platform_admin');
-    const r1 = await stale.post(`${ADMIN}/${p.id}/approve`, { expectedVersion: p.version });
+    const r1 = await stale.post(`${ADMIN}/${p.id}/approve`, {
+      expectedVersion: p.version,
+      reason: 'Checked',
+    });
     expect(r1.status).toBe(403);
     expect(r1.body.error.code).toBe('REAUTHENTICATION_REQUIRED');
 
@@ -693,12 +703,17 @@ describe('admin review (C2-C4, C17, C18; D-026)', () => {
     await h.grantPlatformRole('reviewer-insider@example.com', 'platform_admin');
     await addMember(orgA, 'reviewer-insider@example.com', 'brand_member');
     await insider.post('/api/v1/auth/reauthenticate', { password: PASSWORD }).expect(200);
-    const r2 = await insider.post(`${ADMIN}/${p.id}/approve`, { expectedVersion: p.version });
+    const r2 = await insider.post(`${ADMIN}/${p.id}/approve`, {
+      expectedVersion: p.version,
+      reason: 'Checked',
+    });
     expect(r2.status).toBe(403);
     expect(r2.body.error.code).toBe('PERMISSION_DENIED');
     expect(r2.body.error.details.reason).toBe('reviewer_is_org_member');
 
-    await owner.post(`${ADMIN}/${p.id}/approve`, { expectedVersion: p.version }).expect(403);
+    await owner
+      .post(`${ADMIN}/${p.id}/approve`, { expectedVersion: p.version, reason: 'Checked' })
+      .expect(403);
     expect((await h.db.campaign.findUniqueOrThrow({ where: { id: p.id } })).status).toBe(
       'PENDING_REVIEW',
     );

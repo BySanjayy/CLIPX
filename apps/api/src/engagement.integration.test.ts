@@ -695,6 +695,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'PENDING_USER',
         expectedVersion: 1,
+        reason: 'Triage',
       })
       .expect(200);
     expect(r1.body.data).toMatchObject({ status: 'PENDING_USER', version: 2 });
@@ -702,6 +703,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'RESOLVED',
         expectedVersion: 1,
+        reason: 'Triage',
       })
       .expect(409);
     expect(stale.body.error).toMatchObject({ code: 'CONFLICT', details: { currentVersion: 2 } });
@@ -720,6 +722,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'ESCALATED',
         expectedVersion: 3,
+        reason: 'Triage',
       })
       .expect(200);
     // An escalation is not undone by the requester replying.
@@ -731,6 +734,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'RESOLVED',
         expectedVersion: 5,
+        reason: 'Triage',
       })
       .expect(200);
     expect(resolved.body.data.resolvedAt).toBeTruthy();
@@ -738,6 +742,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'CLOSED',
         expectedVersion: 6,
+        reason: 'Triage',
       })
       .expect(200);
     // CLOSED is terminal for staff and requester.
@@ -745,6 +750,7 @@ describe('support tickets', () => {
       .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
         status: 'RESOLVED',
         expectedVersion: 7,
+        reason: 'Triage',
       })
       .expect(409);
     expect(reopen.body.error.details).toMatchObject({ from: 'CLOSED', to: 'RESOLVED' });
@@ -761,7 +767,11 @@ describe('support tickets', () => {
       })
       .expect(201);
     await staff
-      .post(`/api/v1/admin/support/tickets/${t.id}/status`, { status: 'OPEN', expectedVersion: 7 })
+      .post(`/api/v1/admin/support/tickets/${t.id}/status`, {
+        status: 'OPEN',
+        expectedVersion: 7,
+        reason: 'Triage',
+      })
       .expect(400);
 
     const row = await h.db.supportTicket.findUniqueOrThrow({ where: { id: t.id } });
@@ -771,10 +781,10 @@ describe('support tickets', () => {
       orderBy: { createdAt: 'asc' },
     });
     expect(statusAudits.map((x) => x.metadata)).toEqual([
-      { from: 'OPEN', to: 'PENDING_USER' },
-      { from: 'OPEN', to: 'ESCALATED' },
-      { from: 'ESCALATED', to: 'RESOLVED' },
-      { from: 'RESOLVED', to: 'CLOSED' },
+      { from: 'OPEN', to: 'PENDING_USER', reason: 'Triage' },
+      { from: 'OPEN', to: 'ESCALATED', reason: 'Triage' },
+      { from: 'ESCALATED', to: 'RESOLVED', reason: 'Triage' },
+      { from: 'RESOLVED', to: 'CLOSED', reason: 'Triage' },
     ]);
     expect(statusAudits.every((x) => x.actorUserId === staffId && x.actorType === 'admin')).toBe(
       true,
@@ -806,11 +816,17 @@ describe('support tickets', () => {
   it('assigns only to support staff and filters the queue', async () => {
     const t = await openTicket(b, { subject: 'Assign me', category: 'OTHER' });
     const notStaff = await staff
-      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, { assigneeUserId: aId })
+      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, {
+        assigneeUserId: aId,
+        reason: 'Triage',
+      })
       .expect(400);
     expect(notStaff.body.error.details.fields.assigneeUserId).toBeTruthy();
     const ok = await staff
-      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, { assigneeUserId: staff2Id })
+      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, {
+        assigneeUserId: staff2Id,
+        reason: 'Triage',
+      })
       .expect(200);
     expect(ok.body.data.assignee).toMatchObject({ id: staff2Id });
     expect((await h.db.supportTicket.findUniqueOrThrow({ where: { id: t.id } })).assigneeId).toBe(
@@ -843,7 +859,10 @@ describe('support tickets', () => {
     expect(new Set(seen).size).toBe(seen.length);
     expect(seen.length).toBe(await h.db.supportTicket.count());
     const unassign = await staff
-      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, { assigneeUserId: null })
+      .post(`/api/v1/admin/support/tickets/${t.id}/assign`, {
+        assigneeUserId: null,
+        reason: 'Triage',
+      })
       .expect(200);
     expect(unassign.body.data.assignee).toBeNull();
     expect(
@@ -860,9 +879,13 @@ describe('support tickets', () => {
       [
         'post',
         `/api/v1/admin/support/tickets/${t.id}/status`,
-        { status: 'RESOLVED', expectedVersion: 1 },
+        { status: 'RESOLVED', expectedVersion: 1, reason: 'Triage' },
       ],
-      ['post', `/api/v1/admin/support/tickets/${t.id}/assign`, { assigneeUserId: aId }],
+      [
+        'post',
+        `/api/v1/admin/support/tickets/${t.id}/assign`,
+        { assigneeUserId: aId, reason: 'Triage' },
+      ],
     ] as const) {
       const res = method === 'get' ? await a.get(url) : await a.post(url, body);
       expect(res.status).toBe(403);

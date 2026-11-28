@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import {
   PUBLIC_RESOLVABLE_STATUSES,
+  SUSPENSION_VISIBLE_STATUSES,
   type CampaignStatus,
   type OrgPermission,
 } from '@clipx/contracts';
@@ -15,7 +16,10 @@ export interface CampaignView {
   org: OrgAccess | null;
   /** The viewer is an ACTIVE member (creator) of the campaign. */
   isCreatorMember: boolean;
-  /** The viewer is a platform reviewer (admin:campaigns:review). */
+  /**
+   * The viewer gets the platform staff view: admin:campaigns:review, or admin:campaigns:suspend
+   * for a campaign in a state it can suspend from or that is suspended (D-035).
+   */
   isReviewer: boolean;
 }
 
@@ -23,6 +27,7 @@ export interface CampaignView {
  * Who may see a campaign (MS §17, D-031):
  * - owning org members and delegated agencies: any state (drafts included);
  * - platform reviewers: any non-deleted, non-draft campaign;
+ * - suspend-only staff (risk reviewer, D-035): campaigns in SUSPENSION_VISIBLE_STATUSES;
  * - everyone else: PUBLIC or APPLICATION_ONLY campaigns in a publicly resolvable state;
  * - PRIVATE campaigns: only active creator members and creators with a pending assigned invitation.
  * Anything else is 404, never 403 (no existence leak).
@@ -36,7 +41,10 @@ export async function loadCampaignForViewer(
   if (!campaign) throw new AppError('NOT_FOUND');
   const userId = req.auth?.userId;
   const org = userId ? await effectiveOrgAccess(ctx, userId, campaign.organizationId) : null;
-  const isReviewer = hasPlatformPermission(req, 'admin:campaigns:review');
+  const isReviewer =
+    hasPlatformPermission(req, 'admin:campaigns:review') ||
+    (hasPlatformPermission(req, 'admin:campaigns:suspend') &&
+      SUSPENSION_VISIBLE_STATUSES.includes(campaign.status as CampaignStatus));
   const isCreatorMember = userId
     ? !!(await ctx.db.campaignMember.findFirst({
         where: { campaignId: campaign.id, creatorId: userId, status: 'ACTIVE' },

@@ -63,3 +63,15 @@ export const moneyStringSchema = z
     const n = BigInt(v);
     return n <= 9_223_372_036_854_775_807n && n >= -9_223_372_036_854_775_808n;
   }, 'Amount is out of range (int64 paise)');
+
+/**
+ * Reason for an administrative action (MS §38 "Administrative actions must have recorded
+ * reasons", PERMISSIONS_MATRIX §1.6, D-035). Required, trimmed, never whitespace-only; the
+ * trimmed text is stored in the audit record's metadata.reason.
+ */
+export const ADMIN_REASON_MAX = 1000;
+export const adminReasonSchema = z
+  .string({ error: 'Enter a reason' })
+  .trim()
+  .min(1, { error: 'Enter a reason' })
+  .max(ADMIN_REASON_MAX, { error: `Keep the reason under ${ADMIN_REASON_MAX} characters` });

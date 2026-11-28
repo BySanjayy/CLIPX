@@ -21,7 +21,14 @@ import { sendFileContent, toFileDto } from '../files/routes';
 import { loadCampaignForViewer, requireCampaignOrgPermission, type CampaignView } from './access';
 import { isBuilderComplete } from './builder';
 import { orgDetail, viewDetail } from './detail';
-import { PHASE3_AVAILABILITY, toFundingDto, toRuleVersionDto, toSandboxFundingDto } from './dto';
+import {
+  BUDGET_READ_PERMISSION,
+  PHASE3_AVAILABILITY,
+  budgetVisibleTo,
+  toFundingDto,
+  toRuleVersionDto,
+  toSandboxFundingDto,
+} from './dto';
 import * as svc from './service';
 
 export { adminCampaignRoutes } from './admin';
@@ -206,12 +213,14 @@ export function campaignRoutes(ctx: AppContext): Router {
           where: { id: view.campaign.activeRuleVersionId },
         })
       : null;
-    send(req, res, 200, v ? toRuleVersionDto(v, !!view.org) : null);
+    const hideBudget = !!view.org && !budgetVisibleTo(view.org.permissions, view.campaign);
+    send(req, res, 200, v ? toRuleVersionDto(v, !!view.org, hideBudget) : null);
   });
 
   r.get('/:id/rule-versions', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign, org } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const hideBudget = !budgetVisibleTo(org.permissions, campaign);
     const versions = await ctx.db.campaignRuleVersion.findMany({
       where: { campaignId: id },
       orderBy: { versionNumber: 'desc' },
@@ -221,7 +230,7 @@ export function campaignRoutes(ctx: AppContext): Router {
       req,
       res,
       200,
-      versions.map((v) => toRuleVersionDto(v, true)),
+      versions.map((v) => toRuleVersionDto(v, true, hideBudget)),
     );
   });
 
@@ -305,9 +314,12 @@ export function campaignRoutes(ctx: AppContext): Router {
 
   // ───────────── budget and money placeholders ─────────────
 
+  // D-035 (PERMISSIONS_MATRIX §4.1): budget, budget history, pricing, analytics, activity and
+  // export need analytics:read (campaign_budget:read / campaign_analytics:read): owners,
+  // admins, analysts and delegated agency owners/managers; not moderators or members.
   r.get('/:id/budget', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, BUDGET_READ_PERMISSION);
     const funding = await (
       await fundingGate(ctx)
     ).getStatus(id, campaign.requestedRewardBudgetMinor);
@@ -326,7 +338,7 @@ export function campaignRoutes(ctx: AppContext): Router {
   /** D-028: fee, tax and processing values are never invented; they are unconfigured. */
   r.get('/:id/pricing-estimate', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, BUDGET_READ_PERMISSION);
     const unconfigured = { status: 'unconfigured' as const, amountMinor: null };
     send(req, res, 200, {
       campaignId: id,
@@ -348,8 +360,8 @@ export function campaignRoutes(ctx: AppContext): Router {
       await requireCampaignOrgPermission(ctx, req, id, permission);
       throw new AppError('FEATURE_DISABLED', `This is available from ${phase}.`, { phase });
     });
-  gated('get', 'budget-history', 'campaign:read', 'Phase 3');
-  gated('get', 'analytics', 'campaign:read', 'Phase 3');
+  gated('get', 'budget-history', BUDGET_READ_PERMISSION, 'Phase 3');
+  gated('get', 'analytics', 'analytics:read', 'Phase 3');
   for (const p of ['funding/quote', 'funding/order', 'topups/quote', 'topups/order']) {
     gated('post', p, 'campaign:read', 'Phase 4');
   }
@@ -397,7 +409,7 @@ export function campaignRoutes(ctx: AppContext): Router {
 
   r.get('/:id/activity', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    const { campaign, org } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign, org } = await requireCampaignOrgPermission(ctx, req, id, 'analytics:read');
     const { limit, cursor } = parse(pageQuery, req.query);
     // Same rule as the organization feed: before/after snapshots only for direct members
     // who can change the organization; never IP or user agent.
@@ -459,7 +471,7 @@ export function campaignRoutes(ctx: AppContext): Router {
 
   r.get('/:id/export', requireAuth, async (req, res) => {
     const { id } = parse(idParam, req.params);
-    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, 'campaign:read');
+    const { campaign } = await requireCampaignOrgPermission(ctx, req, id, 'analytics:read');
     const members = await ctx.db.campaignMember.findMany({
       where: { campaignId: id },
       include: {

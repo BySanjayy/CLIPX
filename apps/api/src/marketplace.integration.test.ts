@@ -588,43 +588,64 @@ describe('admin featured placements and categories (D-019 recent auth)', () => {
     const priv = await makeCampaign(h, owner, { title: `${t} private`, visibility: 'PRIVATE' });
     const paused = await makeCampaign(h, owner, { title: `${t} paused`, status: 'PAUSED' });
     const plain = await creator(h);
-    await plain.client.post('/api/v1/admin/featured-placements', { campaignId: c.id }).expect(403);
+    await plain.client
+      .post('/api/v1/admin/featured-placements', { campaignId: c.id, reason: 'Editorial pick' })
+      .expect(403);
 
     const adminEmail = `admin-${t}@example.com`;
     const adminClient = await h.registerVerifiedUser(adminEmail);
     await h.grantPlatformRole(adminEmail, 'platform_admin');
     const stale = await adminClient
-      .post('/api/v1/admin/featured-placements', { campaignId: c.id })
+      .post('/api/v1/admin/featured-placements', { campaignId: c.id, reason: 'Editorial pick' })
       .expect(403);
     expect(stale.body.error.code).toBe('REAUTHENTICATION_REQUIRED');
     await adminClient.get('/api/v1/admin/featured-placements').expect(200);
 
     await adminClient.post('/api/v1/auth/reauthenticate', { password: PASSWORD }).expect(200);
     const paid = await adminClient
-      .post('/api/v1/admin/featured-placements', { campaignId: c.id, isPaid: true })
+      .post('/api/v1/admin/featured-placements', {
+        campaignId: c.id,
+        isPaid: true,
+        reason: 'Editorial pick',
+      })
       .expect(403);
     expect(paid.body.error.code).toBe('FEATURE_DISABLED');
     await adminClient
-      .post('/api/v1/admin/featured-placements', { campaignId: priv.id })
+      .post('/api/v1/admin/featured-placements', { campaignId: priv.id, reason: 'Editorial pick' })
       .expect(400);
     const inactive = await adminClient
-      .post('/api/v1/admin/featured-placements', { campaignId: paused.id })
+      .post('/api/v1/admin/featured-placements', {
+        campaignId: paused.id,
+        reason: 'Editorial pick',
+      })
       .expect(422);
     expect(inactive.body.error.code).toBe('CAMPAIGN_NOT_ACTIVE');
     const created = await adminClient
-      .post('/api/v1/admin/featured-placements', { campaignId: c.id, sortOrder: 3 })
+      .post('/api/v1/admin/featured-placements', {
+        campaignId: c.id,
+        sortOrder: 3,
+        reason: 'Editorial pick',
+      })
       .expect(201);
     expect(created.body.data).toMatchObject({ isPaid: false, live: true, sortOrder: 3 });
-    await adminClient.post('/api/v1/admin/featured-placements', { campaignId: c.id }).expect(409);
+    await adminClient
+      .post('/api/v1/admin/featured-placements', { campaignId: c.id, reason: 'Editorial pick' })
+      .expect(409);
     expect(ids(await discover(anon, `search=${t}&featured=true`).expect(200))).toEqual([c.id]);
 
     const listed = await adminClient.get('/api/v1/admin/featured-placements').expect(200);
     expect(listed.body.data.some((p: { id: string }) => p.id === created.body.data.id)).toBe(true);
     const removed = await adminClient
-      .del(`/api/v1/admin/featured-placements/${created.body.data.id}`)
+      .del(`/api/v1/admin/featured-placements/${created.body.data.id}`, {
+        reason: 'Rotation ended',
+      })
       .expect(200);
     expect(removed.body.data.live).toBe(false);
-    await adminClient.del(`/api/v1/admin/featured-placements/${created.body.data.id}`).expect(409);
+    await adminClient
+      .del(`/api/v1/admin/featured-placements/${created.body.data.id}`, {
+        reason: 'Rotation ended',
+      })
+      .expect(409);
     expect((await discover(anon, `search=${t}&featured=true`).expect(200)).body.data.total).toBe(0);
     const audits = await h.db.auditLog.findMany({
       where: { entityId: created.body.data.id, entityType: 'featured_placement' },
@@ -641,21 +662,33 @@ describe('admin featured placements and categories (D-019 recent auth)', () => {
       data: { organizationId: owner.orgId, userId: await h.userId(adminEmail), roleId: r.id },
     });
     const own = await makeCampaign(h, owner, { title: `${t} own` });
-    await adminClient.post('/api/v1/admin/featured-placements', { campaignId: own.id }).expect(403);
+    await adminClient
+      .post('/api/v1/admin/featured-placements', { campaignId: own.id, reason: 'Editorial pick' })
+      .expect(403);
 
     // Categories: create (slug immutable, unique), update, audit.
-    await plain.client.post('/api/v1/admin/categories', { slug: 'x', name: 'X' }).expect(403);
+    await plain.client
+      .post('/api/v1/admin/categories', { slug: 'x', name: 'X', reason: 'New vertical' })
+      .expect(403);
     const cat = await adminClient
-      .post('/api/v1/admin/categories', { slug: `cat-${t}`, name: 'Created' })
+      .post('/api/v1/admin/categories', {
+        slug: `cat-${t}`,
+        name: 'Created',
+        reason: 'New vertical',
+      })
       .expect(201);
     await adminClient
-      .post('/api/v1/admin/categories', { slug: `cat-${t}`, name: 'Again' })
+      .post('/api/v1/admin/categories', { slug: `cat-${t}`, name: 'Again', reason: 'New vertical' })
       .expect(409);
     await adminClient
-      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, { slug: 'renamed' })
+      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, { slug: 'renamed', reason: 'Typo' })
       .expect(400);
     const upd = await adminClient
-      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, { name: 'Renamed', isActive: false })
+      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, {
+        name: 'Renamed',
+        isActive: false,
+        reason: 'Merged',
+      })
       .expect(200);
     expect(upd.body.data).toMatchObject({ slug: `cat-${t}`, name: 'Renamed', isActive: false });
     const pub = await anon.get('/api/v1/campaign-categories').expect(200);
@@ -674,7 +707,7 @@ describe('admin featured placements and categories (D-019 recent auth)', () => {
       data: { reauthenticatedAt: new Date(Date.now() - 3_600_000) },
     });
     const late = await adminClient
-      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, { name: 'Late' })
+      .patch(`/api/v1/admin/categories/${cat.body.data.id}`, { name: 'Late', reason: 'Late' })
       .expect(403);
     expect(late.body.error.code).toBe('REAUTHENTICATION_REQUIRED');
   });
