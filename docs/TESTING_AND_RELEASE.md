@@ -43,7 +43,7 @@ CI never holds live provider credentials (MS §51).
 Rules:
 - Before every session: inspect `git status`, current branch, `git log -5 --oneline`.
 - Do not switch branches blindly or overwrite existing branches; inspect and choose a safe continuation.
-- Do not merge, rewrite shared history or push to a remote without repository workflow support and user authorization. No remote is configured (D-009).
+- Do not merge, rewrite shared history or push to a remote without repository workflow support and user authorization. Remote `origin` is the private GitHub repository https://github.com/BySanjayy/CLIPX (configured 2026-11-28 with the user's approval); every push, merge and tag still needs the user's authorization.
 - Before each commit: review modified/untracked files; confirm they belong to the current phase; run relevant checks; inspect staged diff; exclude secrets/credentials/keys/local env files; preserve user changes; meaningful message (e.g. `feat(phase-1): establish CLIPX foundation`).
 - Stage reviewed files explicitly (no blanket `git add -A`). No destructive cleanup (force reset, blanket delete).
 - Separate commits for meaningful milestones; never commit only to make a phase look complete.

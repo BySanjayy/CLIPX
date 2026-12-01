@@ -1,8 +1,8 @@
 # CLIPX continuous integration (MS §5, docs/TESTING_AND_RELEASE.md).
 # NOTE: first executed on GitHub on 2026-11-28 (D-038). Those runs failed in setup: Prisma
 # generate raced the typecheck (fixed in turbo.json) and the Linux embedded-postgres binary was
-# not allowed to install (fixed in package.json). The build and e2e steps have not completed
-# in CI yet.
+# not allowed to install (fixed in package.json). First green run: 46142451024 on c6235cd
+# (all steps, including build and the two-shard browser suite).
 name: ci
 
 on:
@@ -35,6 +35,8 @@ jobs:
       NODE_ENV: test
       APP_ENV: test
       DATABASE_URL: postgresql://clipx:clipx-ci-only@localhost:5432/clipx
+      # Not seen by `pnpm test`: Turborepo passes only declared variables to tasks, so the
+      # integration tests start their own embedded PostgreSQL per test file, as they do locally.
       TEST_DATABASE_URL: postgresql://clipx:clipx-ci-only@localhost:5432/clipx
       # CI-only throwaway value; never used outside this job.
       JWT_ACCESS_SECRET: ci-only-access-secret-not-used-anywhere-else-000

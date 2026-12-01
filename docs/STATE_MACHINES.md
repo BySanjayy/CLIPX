@@ -34,9 +34,9 @@ Terminal: `ARCHIVED`. Effectively final (only → ARCHIVED): `COMPLETED`, `CANCE
 | C4 | APPROVED | FUNDING_REQUIRED | automatic after C2 when confirmed funding < required reward budget | SYS | Funding not confirmed | outbox → notify brand to fund; audited as SYS (`actorUserId` null) with `metadata.initiatedByUserId` = the approving reviewer and `causedByAction` `campaign.approved` (D-037 P-6) | S |
 | C5 | APPROVED | SCHEDULED | `POST /campaigns/:id/publish` or `/schedule` | BO, BA | Funding already confirmed (skip FUNDING_REQUIRED) | as C6 | P (SM-C1) |
 | C6 | FUNDING_REQUIRED | SCHEDULED | `publish`/`schedule` after `CAMPAIGN_FUNDING_CONFIRMED` posted | BO, BA | Confirmed funding ≥ reward budget; approval still valid; `starts_at` set | **Create immutable `campaign_rule_versions` row, set `active_rule_version_id`** (BR-208); audit; outbox | S |
-| C7 | SCHEDULED | ACTIVE | `campaign-scheduling` job when `starts_at ≤ now` | SYS | Funded + approved; not suspended; idempotent (BR-211) | outbox `campaign.active` → public discovery (if PUBLIC) | S |
+| C7 | SCHEDULED | ACTIVE | `campaign-scheduling` job when `starts_at ≤ now` | SYS | Funded + approved; not suspended; idempotent (BR-211) | outbox `campaign.active` → public discovery (if PUBLIC); pending, unexpired ASSIGNED invitations not yet announced are notified once, in the same transaction (D-039 F2) | S |
 | C8 | ACTIVE | PAUSED | `POST /campaigns/:id/pause` | BO, BA | — | new submissions rejected unless rules allow (BR-212); notify members "Campaign paused" | S |
-| C9 | PAUSED | ACTIVE | `POST /campaigns/:id/resume` | BO, BA | `ends_at` not passed; budget not exhausted (P) | outbox | S |
+| C9 | PAUSED | ACTIVE | `POST /campaigns/:id/resume` | BO, BA | `ends_at` not passed; budget not exhausted (P) | outbox; invitation notices as C7 (D-039 F2) | S |
 | C10 | ACTIVE | SUBMISSIONS_CLOSED | `POST /campaigns/:id/close-submissions` **or** `campaign-expiration` job at submission deadline / `ends_at` | BO, BA, SYS | — | No new submissions/joins; existing obligations kept (BR-214); notify "Campaign ending" to ACTIVE members, also when the job closes (D-037 R-8; dedupe `campaign_ending:<id>:v<version>`) | S |
 | C11 | PAUSED | SUBMISSIONS_CLOSED | close-submissions or deadline passes while paused | BO, BA, SYS | — | as C10 | P |
 | C12 | SUBMISSIONS_CLOSED | SETTLING | `POST /campaigns/:id/end` or job when every tracking window has ended | BO, BA, SYS | No submission still in its tracking window, or brand ends early per rules (SM-C2) | Final tracking reads queued; final settlement rounds scheduled | P (trigger) |
@@ -45,7 +45,7 @@ Terminal: `ARCHIVED`. Effectively final (only → ARCHIVED): `COMPLETED`, `CANCE
 | C15 | DRAFT, PENDING_REVIEW, APPROVED, FUNDING_REQUIRED, SCHEDULED | CANCELLED | `POST /campaigns/:id/cancel` | BO, BA | No obligations exist (pre-active) | If funded: full reward budget refundable; fee refund per BR-725; audit; outbox | S |
 | C16 | ACTIVE, PAUSED, SUBMISSIONS_CLOSED | CANCELLED | `POST /campaigns/:id/cancel` | BO, BA (+ PA approval P) | Obligations accounted (BR-215) | Submissions closed; existing reserved/allocated rewards keep settling; **refundable = unallocated only** (BR-215); audit | S (P: settle-after-cancel, SM-C3) |
 | C17 | PENDING_REVIEW…SETTLING (any non-terminal except DRAFT) | SUSPENDED | `POST /admin/campaigns/:id/suspend` | PA, RR (P) | Reason required | Joins/submissions/new commitments blocked; settlements paused (P); financial records preserved (BR-216) | S |
-| C18 | SUSPENDED | previous state | admin reinstate | PA | Investigation resolved | outbox | P (SM-C4; no endpoint in MS §38) |
+| C18 | SUSPENDED | previous state | admin reinstate | PA | Investigation resolved | outbox; invitation notices as C7 when the previous state is ACTIVE (D-039 F2) | P (SM-C4; no endpoint in MS §38) |
 | C19 | SUSPENDED | CANCELLED | admin decision | PA (+FA for refunds) | as C16 | as C16 | P |
 | C20 | REJECTED | DRAFT | brand edits to resubmit: a builder save, or adding/removing a campaign file (D-037 R-4); an unedited REJECTED campaign cannot be submitted | BO, BA | — | audit `campaign.returned_to_draft`, outbox `campaign.draft` | P (SM-C5) |
 | C21 | CANCELLED, REJECTED | ARCHIVED | archive | BO, BA, PA | No open obligations | — | P |
@@ -329,7 +329,7 @@ Types: **LINK** (shared, multi-use; stays PENDING while uses remain) and **ASSIG
 | PENDING | REVOKED | `DELETE /campaigns/:id/invitations/:invitationId`, or the campaign leaves PRIVATE (system, initiated by the editor) | BO, BA, SYS | `campaign.invitation_revoked` | `campaign_invitation.revoked` |
 | PENDING | EXPIRED | `expires_at` passed: create-time sweep or the `campaign-invitation-expiry` job (row locks, `SKIP LOCKED`, idempotent) | SYS | `campaign.invitation_expired` | `campaign_invitation.expired` |
 
-Declining a LINK invitation is not a transition (the row stays PENDING for other creators); it is audited but writes no outbox row. ASSIGNED invitees find pending invitations at `GET /creators/me/invitations` and `/creator/invitations` (D-037 R-1).
+Declining a LINK invitation is not a transition (the row stays PENDING for other creators); it is audited but writes no outbox row. **Notification (D-039 F2):** an ASSIGNED invitee is notified only when the invitation is usable: at creation if the campaign is ACTIVE, otherwise in the transaction that makes it ACTIVE (C7, C9, C18), exactly once (dedupe `campaign_invitation:<invitationId>`), and never for a revoked, expired, declined or accepted invitation. Invitations are valid 1–30 days from creation, so one created long before launch can expire unannounced. ASSIGNED invitees find pending invitations at `GET /creators/me/invitations` and `/creator/invitations` (D-037 R-1).
 
 ## 8. User account **(proposed)** — MS §11, §38 · REQ-11.10, REQ-38.01
 

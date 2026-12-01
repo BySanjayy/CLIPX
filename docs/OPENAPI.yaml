@@ -2691,7 +2691,8 @@ paths:
         2. FUNDING_REQUIRED is entered from APPROVED only; CAMPAIGN_TRANSITIONS has no direct PENDING_REVIEW
         -> FUNDING_REQUIRED edge. The C4 step is a system transition (P-6): audited campaign.funding_required
         with actorType system and no actor user, the approving reviewer in metadata.initiatedByUserId and
-        metadata.causedByAction = campaign.approved. The organization's brand_owner, brand_admin and agency_owner members get a
+        metadata.causedByAction = campaign.approved (audit trail only; brand-facing activity feeds show
+        metadata.initiatedBy = Platform team with no id, D-039 F1). The organization's brand_owner, brand_admin and agency_owner members get a
         campaign_review_decision notification. Guards, in order: ADMIN_APPROVALS_ENABLED env gate (off: 403
         FEATURE_DISABLED, before authentication); admin:campaigns:review (401 AUTH_REQUIRED / 403
         PERMISSION_DENIED); password re-entry within REAUTH_WINDOW_SECONDS (default 600 s) via POST
@@ -3190,8 +3191,11 @@ paths:
         unlimited until expiry. ASSIGNED: creatorHandle must name an active creator account (else 404
         NOT_FOUND, "No active creator has this username."); an ACTIVE member returns 409 ALREADY_JOINED; an
         existing unexpired pending assigned invitation for that creator returns 409 CONFLICT (expired pending
-        ones are marked EXPIRED first). maxUses is 1, the token is never revealed and the creator is notified
-        (campaign_invitation); the creator accepts by joining or via /campaign-invitations/{id}/accept.
+        ones are marked EXPIRED first). maxUses is 1 and the token is never revealed. The creator is notified
+        (campaign_invitation) only when the invitation is usable (D-039 F2): at once if the campaign is
+        ACTIVE, otherwise when it becomes ACTIVE (scheduled activation, resume or reinstate), exactly once and
+        only if the invitation is still PENDING and unexpired; until then it is not listed for the creator.
+        The creator accepts by joining or via /campaign-invitations/{id}/accept.
         expiresInDays 1-30, default 7. The response has `Cache-Control: no-store`. Audited. Not
         idempotency-keyed.
       tags: [Campaigns]
@@ -7905,7 +7909,7 @@ components:
             type: {type: string, enum: [user, admin, system, staff]}
         before: {description: "Snapshot before the change; null unless the caller is a direct member with org:update.", type: [object, "null"]}
         after: {description: "Snapshot after the change; null unless the caller is a direct member with org:update.", type: [object, "null"]}
-        metadata: {description: "Action details (e.g. from, to, reason); null unless the caller is a direct member with org:update.", type: [object, "null"]}
+        metadata: {description: "Action details (e.g. from, to, reason); null unless the caller is a direct member with org:update. Staff ids are never included (D-039 F1): metadata.initiatedByUserId of the audit row is not returned; metadata.initiatedBy = {userId, displayName} replaces it, as {userId: null, displayName: 'Platform team'} when an admin action caused the step, and any snapshot value equal to the id of platform staff outside the organization is null.", type: [object, "null"]}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
     SandboxFunding:
       type: object
@@ -9112,7 +9116,7 @@ components:
         createdAt: {$ref: "#/components/schemas/Timestamp"}
         before: {description: "Present only for direct members holding org:update (JSON snapshot or null)."}
         after: {description: "Present only for direct members holding org:update (JSON snapshot or null)."}
-        metadata: {description: "Present only for direct members holding org:update (JSON or null)."}
+        metadata: {description: "Present only for direct members holding org:update (JSON or null). Staff ids are never included (D-039 F1): metadata.initiatedByUserId of the audit row is not returned; metadata.initiatedBy = {userId, displayName} replaces it, as {userId: null, displayName: 'Platform team'} when an admin action caused the step, and any snapshot value equal to the id of platform staff outside the organization is null."}
 
     # ---------- saved creator lists
     CreatorListSummary:

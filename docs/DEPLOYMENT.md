@@ -81,7 +81,7 @@ Infrastructure-as-code: `infrastructure/{docker,aws,terraform}/` (ARCHITECTURE.m
 |---|---|---|---|
 | Node 22 LTS, pnpm (corepack), Turborepo | Monorepo | 1 | Node 22.18.0 present; pnpm via corepack pending (D-011) |
 | `embedded-postgres` package | Local DB on this machine | 1 | To install in Phase 1 |
-| GitHub repository + Actions | CI | 1 | No remote configured (D-009) — **user action** |
+| GitHub repository + Actions | CI | 1 | Private repository https://github.com/BySanjayy/CLIPX (since 2026-11-28); the `ci` workflow passes on `feat/clipx-marketplace` (first green run: https://github.com/BySanjayy/CLIPX/actions/runs/46142451024). `main` stays red until Phase 2 is merged (its commit predates the CI fixes) |
 | Google OAuth client (sign-in) | Auth | 1/3 | **User action** |
 | YouTube Data / Analytics API project | Social tracking | 3 | **User action** |
 | Meta app (Instagram) + app review | Social tracking | 3 | **User action**, approval-gated |
@@ -108,6 +108,33 @@ The API exits before listening when, in production: simulated funding or simulat
 ## Migrations
 
 Migrations are forward-only and applied with `pnpm db:migrate` (`prisma migrate deploy`). `20261128104940_state_transition_triggers` (D-038) adds three status-transition triggers; it changes no table, column or row. The existing local development database (`.local/pg`) has the first three migrations only; applying the fourth there needs the user's approval (D-035).
+
+## Moving the local development database to UTF-8 (procedure; NOT executed; needs explicit approval)
+
+**Known state (verified 2026-11-28 without starting the real database; D-039):** `.local/pg` is a PostgreSQL 17 cluster created by `embedded-postgres` with the Windows locale `English_India.1252`, so its server encoding is WIN1252 and its default time zone is `Asia/Calcutta`. 74 MB, 49 tables, 13,037 rows, the first three migrations only. All 566 users are `@example.com` test accounts (563 created by the browser suite); no row contains non-ASCII text. Verified on a disposable copy of the stopped folder started on another port; the real folder's content digest was identical before and after.
+
+**Why it matters:** text outside WIN1252 is refused on write with SQLSTATE 22P05 ("character … has no equivalent in encoding WIN1252"), which the API answers as a 500. Hindi, Tamil, the rupee sign and emoji are all outside WIN1252. An encoding cannot be changed in place; the data must be loaded into a new UTF-8 database.
+
+**Tools:** the bundled `embedded-postgres` binaries are `initdb`, `pg_ctl` and `postgres` only (no `pg_dump`, `pg_restore`, `psql`). The supported path without new downloads is `scripts/copy-db-data.mjs` (uses the installed `pg` driver). `pg_dump | pg_restore` is the standard alternative and needs the PostgreSQL 17 client tools (a separate download, to be approved).
+
+**Risks to existing data:** the encoding change itself is lossless (every WIN1252 character exists in Unicode). The risks are operational: deleting or overwriting the old folder, running the copy into a seeded target, or starting two clusters on the same port. The procedure never deletes or writes to the old cluster.
+
+**Procedure (each step needs the user's go-ahead; rehearsed end to end on disposable copies):**
+1. Make sure nothing listens on 54329 and `.local/pg/postmaster.pid` does not exist.
+2. Cold backup (exact, restorable by copying back): `cp -r .local/pg .local/pg-backup-win1252-<date>`; record file count and total bytes.
+3. Keep the old cluster under a new name: `mv .local/pg .local/pg-win1252`. Nothing is deleted.
+4. `pnpm db:start` creates a fresh `.local/pg` with `--encoding=UTF8 --no-locale` (scripts/dev-db.mjs), on 54329.
+5. `pnpm db:migrate` applies all four migrations, including the transition triggers. **Do not seed yet.**
+6. Only if the old data is wanted: start the old cluster from a *copy* of `.local/pg-win1252` on a spare port, then `node scripts/copy-db-data.mjs --from <old url> --to <new url>` (dry run), then the same with `--apply`. The tool reads the source in one read-only transaction and commits on the target only when every table's row count and content hash match and no foreign key lacks its parent.
+7. `pnpm db:seed` re-syncs the permission catalogue (it adds the permissions introduced since the old seed; it deletes no user data).
+8. Validate: `SHOW server_encoding` = UTF8; `_prisma_migrations` has 4 finished rows and `pnpm db:migrate` reports nothing pending; the three `%status_transition` triggers exist; inside a transaction that is rolled back, an invalid campaign status change is refused with SQLSTATE 23514 and a valid one is accepted, and Hindi / rupee sign / emoji text round-trips; `pnpm db:start` prints no encoding warning.
+9. Rollback at any point: stop the new cluster, `mv .local/pg .local/pg-utf8-failed`, `mv .local/pg-win1252 .local/pg`.
+
+**Rehearsal result (disposable clusters, 2026-11-28):** 48 tables, 13,034 rows copied (everything except `_prisma_migrations`), every content hash equal, 58 foreign keys checked with 0 orphans; a second run and a run into a non-UTF-8 target were refused; all step-8 checks passed; the same Hindi text was refused by the WIN1252 copy with SQLSTATE 22P05.
+
+**Notes:** (1) timestamps the application wrote to the old cluster before the D-039 time-zone fix are 5 h 30 min early in absolute terms (see D-039 F3); they are copied unchanged, which is acceptable for test data. (2) The new cluster uses the C collation (`--no-locale`), so name sorting is by code point. (3) Because the old data is test accounts only, skipping step 6 and keeping `.local/pg-win1252` as an archive is a valid choice.
+
+**Approval still needed:** the user's explicit approval to run steps 1–9 on the real `.local/pg`, and the choice between copying the data (step 6) and starting empty.
 
 ## Client IP derivation: production gate (D-019)
 

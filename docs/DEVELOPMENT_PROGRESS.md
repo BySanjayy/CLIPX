@@ -6,13 +6,13 @@
 
 | Field | Value |
 |---|---|
-| Last updated | 2026-11-28 (Session 9, post-backup audit D-038) |
-| Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-034) |
-| Current phase | **Phase 2 post-backup audit done (D-038): P-7 resolved; ready for a separate merge review with documented gaps** on `feat/clipx-marketplace`; local commits not pushed |
-| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-7 resolved (D-037, D-038). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). GitHub CI has not passed yet (setup failures fixed locally, unverified until pushed). |
+| Last updated | 2026-12-01 (Session 10, pre-merge remediation D-039). Recovery record: `docs/SESSION_RECOVERY.md` |
+| Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-039) |
+| Current phase | **Phase 2 remediation done (D-039): review findings F1–F4 fixed and verified; open decisions remain (dependency advisory, database move, job queue, colours)** on `feat/clipx-marketplace`. Phase 2 is NOT merged; Phase 3 has NOT started |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-7 resolved (D-037, D-038). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). GitHub CI passed on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024); the result for the D-039 commits is in `docs/SESSION_RECOVERY.md`. A green CI run is not production readiness. |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (56 commits after `phase-1`, not merged, not tagged). Remote `origin` = private https://github.com/BySanjayy/CLIPX (backup pushed at `339a863`; the three D-038 commits are local only). |
-| Uncommitted changes | None after the D-038 docs commit |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (58 commits after `phase-1` at the D-039 docs commit, not merged, not tagged). Remote `origin` = private https://github.com/BySanjayy/CLIPX; every commit of the branch is pushed (see `docs/SESSION_RECOVERY.md` for the last verified push). |
+| Uncommitted changes | None after the D-039 commits |
 
 ## Phase plan (EP §4, mapping in D-003)
 
@@ -24,7 +24,24 @@
 | 3 | Social integrations, verification, tracking, rewards, ledger | NOT_STARTED | No |
 | 4 | Payments, withdrawals, risk ops, production readiness | NOT_STARTED | No |
 
-## Latest test results (2026-11-28, Session 9 after D-038, recorded from actual runs)
+## Latest test results (2026-12-01, Session 10 after D-039, recorded from actual runs)
+
+| Suite | Command | Result |
+|---|---|---|
+| Lint + typecheck + tests + builds, no cache | `pnpm turbo run lint typecheck test build --force` | **43/43 tasks** (13 m 39 s), exit 0 |
+| Unit + integration | per package via turbo | **653 passed, 0 failed, 0 skipped** (api 407, database 66, worker 52, web 36, contracts 30, utilities 22, config 16, auth 10, integrations 9, ui 5) |
+| Database migration check | 4 migrations applied by `prisma migrate deploy` to fresh UTF-8 clusters (every test file, the browser run and the rehearsal); second deploy: nothing pending | pass |
+| E2E, two shards, fresh throwaway UTF-8 cluster (port 54331) | `pnpm test:e2e` | **70 passed, 0 failed, 0 skipped** (36 in 4.2 min + 34 in 8.2 min), exit 0 |
+| OpenAPI | parse + $ref check; drift test (in the api suite) | 270 operations, 1,801 $refs resolve; drift 4/4 |
+| Formatting, whitespace | `pnpm format:check`, `git diff --check` | pass |
+| Dependency audit | `pnpm audit` | **FAILED at the high threshold: 1 critical** (`cross-spawn` 7.0.6 via `eslint`, development tooling only, GHSA-ghv9-86vm-4v8m) **and 2 moderate** (Storybook tooling). Not fixed; decision open (D-039) |
+| GitHub Actions | `ci` on `feat/clipx-marketplace` | green on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024); result for the D-039 commits: see `docs/SESSION_RECOVERY.md` |
+| Local database move | rehearsal on disposable copies | 13,034 rows in 48 tables copied WIN1252 → UTF-8, every content hash equal, 58 foreign keys checked; the real `.local/pg` was not started or changed (digest identical) |
+| NOT RUN | docker-compose (no Docker on this machine), Redis, S3, real email, load tests beyond the 5,001-member job test, external integrations, Storybook build, any screen reader, human dark-theme review | — |
+
+Total: **723 automated tests passed** (653 + 70), 0 failed.
+
+### Earlier results (2026-11-28, Session 9 after D-038)
 
 | Suite | Command | Result |
 |---|---|---|
@@ -34,7 +51,7 @@
 | E2E, two shards (the new `pnpm test:e2e`), fresh throwaway UTF-8 cluster | `playwright test --shard=1/2 && playwright test --shard=2/2` | **70 passed, 0 failed, 0 skipped** (shard 1: 36 in 3.1 min; shard 2: 34 in 7.2 min), exit 0 |
 | OpenAPI | parse + $ref check; drift test (in the api suite) | 270 operations, 1,801 $refs resolve; drift 4/4 |
 | Formatting | `pnpm format:check` | pass |
-| GitHub Actions (first runs, on the backup push) | `ci` on `main`, `feat/clipx-foundation`, `feat/clipx-marketplace` | **all 3 failed in setup** (D-038); fixes are local and unverified on GitHub until pushed |
+| GitHub Actions (first runs, on the backup push) | `ci` on `main`, `feat/clipx-foundation`, `feat/clipx-marketplace` | **all 3 failed in setup** (D-038). Later the same day the fixes were pushed and the workflow passed on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024) |
 | Local dev database | `.local/pg` file times; not started | unchanged since 06:17; never opened by this session |
 | Not run | docker-compose, Redis, S3, real email, load tests, external integrations, `pnpm audit`, Storybook build, any screen reader | — |
 
@@ -98,7 +115,7 @@ MET = every clause covered by a passing automated test, or changed by an approve
 | 5 | Role matrix | MET | role-matrix.integration.test.ts: 1,031 cells (63 org endpoints × 10 actors, 6 admin rows × 15 actors, 149-route isolation sweep) with the user's D-035 decisions as expectations; phase2-decisions.integration.test.ts (27) covers payload redaction, risk-reviewer suspension and reasons; permissions-decisions.spec.ts in the browser |
 | 6 | Tenant isolation / IDOR | MET | role-matrix isolation sweep: 149 org-B :id routes × owner A and A's agency → 404, B rows unchanged |
 | 7 | Agency scope | MET | creators-agency, role-matrix |
-| 8 | Private campaigns | MET | API: marketplace, security-review (F1, F12); R-1 fixed: review-fixes-b invitation list tests and e2e assigned-invitation journey (notification link, /creator/invitations, accept, others 404) |
+| 8 | Private campaigns | MET | API: marketplace, security-review (F1, F12); R-1 fixed: review-fixes-b invitation list tests and e2e assigned-invitation journey (notification link, /creator/invitations, accept, others 404); F2 fixed (D-039): invitations are announced only when the campaign is ACTIVE (review-fixes-d, worker activation tests) |
 | 9 | Pre-activation visibility | MET | marketplace (by id, slug, rules, assets) |
 | 10 | Transition tables | MET | campaigns (exhaustive), marketplace-applications (terminal states); `end` FEATURE_DISABLED (D-031); C22 added (D-033) |
 | 11 | Activation guard | MET | campaigns, worker campaign-jobs |
@@ -177,6 +194,17 @@ Confirmed = re-read in the code by the implementer; reported = reviewer finding 
 | P-5 | Resolved (§4.1) | contracts and auth tests (role sets); no endpoint uses submission:read |
 | P-6 | Resolved | review-fixes-b 'P-6/C22: approval invalidated by an asset change is a system row naming its initiator'; audit-transitions C4 assertion |
 | P-7 | Resolved (MS §29, D-038) | migration 20261128104940_state_transition_triggers; database state-transitions.integration.test.ts (11: exhaustive pairs for campaigns, applications, invitations; C18; four lock races) and api state-transitions.integration.test.ts (4: lifecycle through the API, 409 mapping). Limits: `status_before_suspension` trusted; other machines application-enforced |
+
+### Post-audit review findings F1–F4 (D-039, 2026-12-01; fixed in `34d72c2`)
+
+| ID | Status | Root cause | Evidence (tests failed before the fix, pass now) |
+|---|---|---|---|
+| F1 | VERIFIED | Staff id returned in feed metadata (`initiatedByUserId`) | apps/api review-fixes-c.integration.test.ts (8): C4 after an approval shows "Platform team" and the reviewer id appears nowhere in either feed; audit row unchanged; brand-initiated system rows name the brand member; reviewer who later joins or loses the role stays unidentifiable; staff ids in snapshots are null. Before: 7 of 8 failed |
+| F2 | VERIFIED | Invitation announced before the campaign was joinable | apps/api review-fixes-d.integration.test.ts (9), worker campaign-jobs tests, database notify tests: no notice in DRAFT, PENDING_REVIEW, APPROVED, FUNDING_REQUIRED, SCHEDULED or PAUSED; exactly one at activation, resume or reinstate; never for revoked, expired or declined; others still 404. Before: 9 of 9 failed |
+| F3 | VERIFIED | Non-UTC database session shifted every instant written through Prisma | timezone.integration.test.ts in database (24), api (12) and worker (6) on UTC, Asia/Kolkata and America/New_York: session is UTC on every pooled connection; instants round-trip across DST changes; expiry at ±1 ms; discovery windows, link-invitation expiry and email retry timing correct. Before: 16, 8 and 4 failed |
+| F4 | VERIFIED | Per-member notices inside a 5 s transaction; no per-campaign isolation | database notify tests (batch sizes 499, 500, 501, 1,001; preferences; rollback), worker tests (5,001 members closed in under 5 s; re-run and concurrent runs add nothing; a failing campaign or application does not stop the others and succeeds on the next run). Before: 9 and 6 failed |
+
+Open from the same review (decisions or backlog): see DECISIONS D-039 (lower findings, dependency advisory, database move, job queue).
 
 ## Session log
 
@@ -268,20 +296,30 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 4. Browser failure reassessed: HTTP 429 from the per-IP login limit, reproduced; `pnpm test:e2e` now runs two shards with fresh servers; limits unchanged.
 5. Corrective batch re-verified item by item against code and the tests executed in this session's pipeline.
 
+### Session 10 — 2026-11-28 to 2026-12-01 (push, CI, pre-merge remediation; no merge, no tag, no Phase 3)
+1. `c6235cd` pushed with approval; GitHub CI green on it (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024).
+2. Merge-review preparation: independent review of the post-D-036 code found F1–F4; local database and job-queue investigations (read-only).
+3. Final session: F1–F4 fixed test-first by two agents on disjoint files and reviewed; follow-ups by the implementer (worker logger wired into the jobs; API pause/resume/close use the fan-out transaction limit; OpenAPI, STATE_MACHINES, BACKGROUND_JOBS).
+4. Database move rehearsed end to end on disposable copies (`scripts/copy-db-data.mjs`); the real database was never started.
+5. Queue decision documented with options; nothing installed. Dependency audit found a new critical advisory in development tooling; not fixed (decision).
+6. Docs: D-039, this file, FEATURE_MATRIX, SESSION_HANDOFF, new SESSION_RECOVERY.
+
 ## Blockers and open items
 | # | Item | Needs |
 |---|---|---|
 | B-2 | Screen recording + research doc (D-008) | Acknowledged; REFERENCE_ANALYSIS is DS-only |
 | B-4 | External accounts: Google OAuth, Meta, Razorpay/RazorpayX sandbox, AWS, Sentry, SMS/OTP, KYC | Phases 3–4 (Google OAuth optional earlier) |
 | B-5 | Legal/tax: GST/TDS, fund flow, legal page text, "escrow" wording | Qualified professionals |
-| B-7 | Approval to push the three D-038 commits (then confirm CI on GitHub); design sign-off for the D-037 colour values; review of the D-035/D-037 implementer choices; whether to apply the trigger migration to the local dev database; then the separate merge review and `phase-2` tag | User |
+| B-7 | Design sign-off for the D-037 colour values; review of the D-035/D-037/D-039 implementer choices; acceptance of criterion 29 and the eight not-started Phase 2 rows as tracked gaps; then the separate merge review (plan in D-036) and `phase-2` tag | User |
 | B-8 | No Docker / Redis on dev machine; disk **5.8 GB free** (2026-11-28) | User (BIOS virtualization + Docker Desktop) |
-| B-10 | Local dev database `.local/pg` is WIN1252 and preserved (D-035); a UTF-8 conversion is a separate task with a backup and approval plan | User (only if wanted) |
+| B-10 | Local dev database `.local/pg` is WIN1252, `Asia/Calcutta`, 3 of 4 migrations, preserved and never started since 2026-11-28. Move to UTF-8: rehearsed procedure in DEPLOYMENT.md; needs approval and the choice copy-data or start-empty (D-039) | User |
+| B-12 | Job queue for Phase 3: MS §40 requires BullMQ + Redis; options A–D in BACKGROUND_JOBS.md §5.2 (D-039) | User |
+| B-13 | Critical advisory in `cross-spawn` (development tooling); one-line override proposed, not applied (D-039) | User |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
-| B-9 | CI has run on GitHub but has not passed: setup failures fixed locally (D-038), build and e2e steps never reached | User (approve push), then re-check |
+| B-9 | CI is green on `feat/clipx-marketplace`; `main` and `feat/clipx-foundation` stay red until Phase 2 is merged (their commit lacks the CI fixes) | Resolved for the feature branch; merge decides the rest |
 
 ## Known defects / limitations
-Open: CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite runs as two shards because one process reaches the per-IP login limit (D-038); each shard must stay under 100 logins per 15 minutes and 60 verifications per hour; e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
+Open: critical `cross-spawn` advisory in development tooling (D-039); staff acting as a creator can still be matched through entity ids in feeds (D-039 F1 limit); invitations created long before launch can expire unannounced; existing local data has timestamps written under a non-UTC session; the lower review findings listed in D-036 and D-039; CSP `'unsafe-inline'`; in-memory rate limits (Redis before multiple instances); admin 2FA (production gate for approvals); client-IP topology to verify before production; legal texts unpublished; uploads local-only (no S3, presigned URLs or real scanner); Storybook dev-only audit advisories; local dev DB WIN1252; the e2e suite runs as two shards because one process reaches the per-IP login limit (D-038); each shard must stay under 100 logins per 15 minutes and 60 verifications per hour; e2e writes to whatever `DATABASE_URL` points at (the local dev database by default).
 
 ## Exact next action
-**Stop.** The D-038 post-backup audit report has been delivered; wait for the user's approval to push, then the separate merge review. Do not merge, tag, push, migrate or seed the local database, or start Phase 3.
+**Stop.** The D-039 final report has been delivered and the work is pushed. Read `docs/SESSION_RECOVERY.md` first. Wait for the user's decisions (dependency advisory, database move, job queue, colours and choices) and a separate merge review. Do not merge, tag, start or change the local database, or start Phase 3 without explicit approval.
