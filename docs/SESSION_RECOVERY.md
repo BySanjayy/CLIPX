@@ -8,11 +8,10 @@
 
 | Item | Value |
 |---|---|
-| Repository | https://github.com/BySanjayy/CLIPX (private) |
+| Repository | https://github.com/BySanjayy/CLIPX : **public** as of 2026-12-01 (created private on 2026-11-28; GitHub shows the repository settings were changed on 2026-11-28 14:44 UTC, outside these sessions; the user must confirm this is intended) |
 | Local path | `C:\Users\SEC\Desktop\Claude\Clipx` |
 | Working branch | `feat/clipx-marketplace` |
-| Code fix commit of this session | `34d72c2` — fix: remediate pre-merge Phase 2 defects F1-F4 |
-| Docs commits of this session | the commits after `34d72c2` on the branch (`git log --oneline 34d72c2..HEAD`); the newest one contains this file |
+| Commits of this session | `34d72c2` fix: remediate pre-merge Phase 2 defects F1-F4; `6d55d75` chore(scripts): verified data copy for the local database move; `00c4377` docs: preserve CLIPX session recovery state (D-039); then one docs commit recording the push and CI result (the branch tip) |
 | Branch tip | run `git rev-parse HEAD` (a file cannot contain the hash of its own commit); it must equal `git rev-parse origin/feat/clipx-marketplace` after `git fetch` |
 | `main` | `a5284cd` (= tag `phase-1`); unchanged; merge base of the feature branch, so a merge has no conflicts |
 | Other refs | `feat/clipx-foundation` `a5284cd`; `checkpoint/phase-1-corrected` = tag `phase-1-corrected` → `2898245`. Tags must never be moved |
@@ -24,16 +23,15 @@
 |---|---|---|
 | 2026-11-28 | `339a863` | First backup push of 4 branches and 2 tags; remote hashes verified equal to local |
 | 2026-11-28 | `c6235cd` | Pushed (fast-forward). GitHub Actions `ci` **passed**: https://github.com/BySanjayy/CLIPX/actions/runs/46142451024 (576 unit/integration tests, build, 70 browser tests) |
-| 2026-12-01 | `34d72c2` + docs commits | Pushed (fast-forward, no force) right after they were committed. Verify with `git fetch origin && git status -sb` (must not show "ahead"). CI result: see section 2a |
+| 2026-12-01 | `34d72c2`, `6d55d75`, `00c4377` | Pushed (fast-forward `c6235cd..00c4377`, no force); remote hash verified equal to local. GitHub Actions `ci` **passed** on `00c4377`: https://github.com/BySanjayy/CLIPX/actions/runs/46599308771 |
+| 2026-12-01 | final docs commit (branch tip) | Pushed after this table was written; docs only. Verify with `git fetch origin && git status -sb` (must not show "ahead") and read its run with the command in section 2a |
 
 `main` and `feat/clipx-foundation` are **red** in GitHub Actions and stay red until Phase 2 is merged: their commit predates the CI fixes. That is expected, not a new failure.
 
 ### 2a. CI result for the Session 10 commits
 
-To be read from GitHub: `gh run list -R BySanjayy/CLIPX --branch feat/clipx-marketplace --limit 3`. The line below is updated by the last commit of the session when the run has finished.
-
-- Status at the time of writing: see the last line of this section.
-- RESULT: pending (run not finished when this file was first committed).
+- **`00c4377`: success** (https://github.com/BySanjayy/CLIPX/actions/runs/46599308771, 2026-12-01, 13 minutes): install, audit step, generate, format, lint, typecheck, migrate + seed, 653 unit and integration tests (0 failed, 0 skipped), build, 70 browser tests in two shards (36 + 34). The audit step printed "2 moderate | 1 critical" and did not fail the workflow (it is `continue-on-error`).
+- The branch tip is a docs-only commit made after that run; read its own run with `gh run list -R BySanjayy/CLIPX --branch feat/clipx-marketplace --limit 3`.
 
 ## 3. What changed in Session 10 and why
 
@@ -74,6 +72,8 @@ Not changed: `docs/MASTER_SPECIFICATION.md`, `docs/MASTER_EXECUTION_PROMPT.md`, 
 
 ## 6. Remaining defects and risks
 
+- **The GitHub repository is public.** It was created private on 2026-11-28 on the user's instruction; on 2026-12-01 GitHub reports `visibility: public` (settings changed 2026-11-28 14:44 UTC, not by these sessions). The source code, the specification documents under `docs/` and the commit author name and e-mail are publicly readable. Every pushed commit was scanned for credentials (none found); the only passwords in the tree are the documented localhost-only development and CI database placeholders. This session did not change the visibility in either direction.
+
 - **Critical dependency advisory (not fixed):** `cross-spawn` 7.0.6, GHSA-ghv9-86vm-4v8m, command injection on Windows when spawning batch files. Reached only through development tooling (`eslint`, `foreground-child`); not in the API, worker or web runtime. Patched in 7.1.0 (published 2026-11-28; 7.1.1 and 7.1.2 followed within nine hours). The CI audit step does not fail the workflow, so CI stays green.
 - **Limits of the F1 fix:** `ADMIN_CAPACITY_ACTIONS` is a fixed list; staff acting as a creator are masked, but the entity id of the row can still be matched to the campaign creator list.
 - **Invitations created long before launch** can expire (1–30 days from creation) without ever being announced.
@@ -83,6 +83,7 @@ Not changed: `docs/MASTER_SPECIFICATION.md`, `docs/MASTER_EXECUTION_PROMPT.md`, 
 
 ## 7. Decisions that need the user's approval
 
+0. **Repository visibility:** confirm that public is intended, or set it back to private (GitHub, Settings, General, Danger Zone; or `gh repo edit BySanjayy/CLIPX --visibility private --accept-visibility-change-consequences`).
 1. **Dependency advisory:** apply the override (`"cross-spawn@<7.1.0": "7.1.2"` in `pnpm.overrides` of the root `package.json`, then `pnpm install`, lint and the full pipeline) now, wait until the patched release has aged, or accept.
 2. **Local database:** approve the UTF-8 move (section 8) and choose "copy the old data" or "start empty".
 3. **Job queue for Phase 3:** MS §40 requires BullMQ with Redis; choose among options A–D in `docs/BACKGROUND_JOBS.md` §5.2. A PostgreSQL-only queue would be a deviation from the specification and must be decided explicitly.

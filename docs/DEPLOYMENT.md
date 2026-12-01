@@ -81,7 +81,7 @@ Infrastructure-as-code: `infrastructure/{docker,aws,terraform}/` (ARCHITECTURE.m
 |---|---|---|---|
 | Node 22 LTS, pnpm (corepack), Turborepo | Monorepo | 1 | Node 22.18.0 present; pnpm via corepack pending (D-011) |
 | `embedded-postgres` package | Local DB on this machine | 1 | To install in Phase 1 |
-| GitHub repository + Actions | CI | 1 | Private repository https://github.com/BySanjayy/CLIPX (since 2026-11-28); the `ci` workflow passes on `feat/clipx-marketplace` (first green run: https://github.com/BySanjayy/CLIPX/actions/runs/46142451024). `main` stays red until Phase 2 is merged (its commit predates the CI fixes) |
+| GitHub repository + Actions | CI | 1 | Repository https://github.com/BySanjayy/CLIPX (since 2026-11-28; **public** as of 2026-12-01 (created private on 2026-11-28; GitHub shows the repository settings were changed on 2026-11-28 14:44 UTC, outside these sessions; the user must confirm this is intended)); the `ci` workflow passes on `feat/clipx-marketplace` (first green run: https://github.com/BySanjayy/CLIPX/actions/runs/46142451024). `main` stays red until Phase 2 is merged (its commit predates the CI fixes) |
 | Google OAuth client (sign-in) | Auth | 1/3 | **User action** |
 | YouTube Data / Analytics API project | Social tracking | 3 | **User action** |
 | Meta app (Instagram) + app review | Social tracking | 3 | **User action**, approval-gated |

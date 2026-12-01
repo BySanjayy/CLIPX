@@ -9,9 +9,9 @@
 | Last updated | 2026-12-01 (Session 10, pre-merge remediation D-039). Recovery record: `docs/SESSION_RECOVERY.md` |
 | Last approved phase | **Phase 2 approved 2026-11-27** with safeguards (DECISIONS D-019..D-039) |
 | Current phase | **Phase 2 remediation done (D-039): review findings F1–F4 fixed and verified; open decisions remain (dependency advisory, database move, job queue, colours)** on `feat/clipx-marketplace`. Phase 2 is NOT merged; Phase 3 has NOT started |
-| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-7 resolved (D-037, D-038). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). GitHub CI passed on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024); the result for the D-039 commits is in `docs/SESSION_RECOVERY.md`. A green CI run is not production readiness. |
+| Phase status | The five closing decisions are resolved (D-035): moderator/member reads follow PERMISSIONS_MATRIX §4.1, risk reviewers suspend, reasons on every admin action, local dev database preserved, branches untouched. R-1..R-10 fixed, P-1..P-7 resolved (D-037, D-038). Acceptance criteria 32 MET, 1 PARTIAL (29: manual screen-reader pass and human dark-theme review). GitHub CI passed on `00c4377`, which contains the D-039 fixes (https://github.com/BySanjayy/CLIPX/actions/runs/46599308771). A green CI run is not production readiness. |
 | Next phase approved? | **No.** Phase 3 must not start without explicit approval. |
-| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (58 commits after `phase-1` at the D-039 docs commit, not merged, not tagged). Remote `origin` = private https://github.com/BySanjayy/CLIPX; every commit of the branch is pushed (see `docs/SESSION_RECOVERY.md` for the last verified push). |
+| Git | `main` = tag `phase-1` = `a5284cd` (unchanged); `feat/clipx-foundation` unchanged; corrected Phase 1 checkpoint on branch `checkpoint/phase-1-corrected` = tag `phase-1-corrected` (`2898245`); Phase 2 on `feat/clipx-marketplace` (60 commits after `phase-1` at the end of Session 10, not merged, not tagged). Remote `origin` = https://github.com/BySanjayy/CLIPX, **public** as of 2026-12-01 (created private on 2026-11-28; GitHub shows the repository settings were changed on 2026-11-28 14:44 UTC, outside these sessions; the user must confirm this is intended); every commit of the branch is pushed (see `docs/SESSION_RECOVERY.md` for the last verified push). |
 | Uncommitted changes | None after the D-039 commits |
 
 ## Phase plan (EP §4, mapping in D-003)
@@ -35,7 +35,7 @@
 | OpenAPI | parse + $ref check; drift test (in the api suite) | 270 operations, 1,801 $refs resolve; drift 4/4 |
 | Formatting, whitespace | `pnpm format:check`, `git diff --check` | pass |
 | Dependency audit | `pnpm audit` | **FAILED at the high threshold: 1 critical** (`cross-spawn` 7.0.6 via `eslint`, development tooling only, GHSA-ghv9-86vm-4v8m) **and 2 moderate** (Storybook tooling). Not fixed; decision open (D-039) |
-| GitHub Actions | `ci` on `feat/clipx-marketplace` | green on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024); result for the D-039 commits: see `docs/SESSION_RECOVERY.md` |
+| GitHub Actions | `ci` on `feat/clipx-marketplace` | **green on `00c4377`** (https://github.com/BySanjayy/CLIPX/actions/runs/46599308771): 653 unit/integration and 70 browser tests, the same counts as local; earlier green run on `c6235cd` (https://github.com/BySanjayy/CLIPX/actions/runs/46142451024) |
 | Local database move | rehearsal on disposable copies | 13,034 rows in 48 tables copied WIN1252 → UTF-8, every content hash equal, 58 foreign keys checked; the real `.local/pg` was not started or changed (digest identical) |
 | NOT RUN | docker-compose (no Docker on this machine), Redis, S3, real email, load tests beyond the 5,001-member job test, external integrations, Storybook build, any screen reader, human dark-theme review | — |
 
@@ -315,6 +315,7 @@ User approved Phase 2 and decided D-019 (with conditions), D-020, D-021, dark th
 | B-10 | Local dev database `.local/pg` is WIN1252, `Asia/Calcutta`, 3 of 4 migrations, preserved and never started since 2026-11-28. Move to UTF-8: rehearsed procedure in DEPLOYMENT.md; needs approval and the choice copy-data or start-empty (D-039) | User |
 | B-12 | Job queue for Phase 3: MS §40 requires BullMQ + Redis; options A–D in BACKGROUND_JOBS.md §5.2 (D-039) | User |
 | B-13 | Critical advisory in `cross-spawn` (development tooling); one-line override proposed, not applied (D-039) | User |
+| B-14 | The GitHub repository is public (created private; changed 2026-11-28 14:44 UTC outside these sessions): confirm or set back to private | User |
 | B-11 | Manual screen-reader pass of journeys 1-3 and manual dark-theme contrast review | User or an accessibility reviewer |
 | B-9 | CI is green on `feat/clipx-marketplace`; `main` and `feat/clipx-foundation` stay red until Phase 2 is merged (their commit lacks the CI fixes) | Resolved for the feature branch; merge decides the rest |
 
