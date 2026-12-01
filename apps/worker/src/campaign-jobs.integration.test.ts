@@ -1,12 +1,20 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadServerEnv } from '@clipx/config';
-import { createPrismaClient, type PrismaClient } from '@clipx/database';
+import {
+  FAN_OUT_TX,
+  NOTIFY_BATCH_SIZE,
+  createPrismaClient,
+  notify,
+  submissionsClosedNotice,
+  type PrismaClient,
+} from '@clipx/database';
 import { startTestDatabase, type TestDatabase } from '@clipx/database/testing';
 import {
   campaignExpirationJob,
   campaignInvitationExpiryJob,
   campaignSchedulingJob,
   closeSubmissionsBySystem,
+  type JobLog,
 } from './campaign-jobs';
 import { PollingScheduler } from './jobs';
 
@@ -425,5 +433,427 @@ describe('campaign-expiration notifies members (R-8, C10/C11 campaign_ending)', 
     expect(await notes(u.id)).toHaveLength(0);
     expect(await emails(u.id)).toHaveLength(0);
     expect(await db.auditLog.count({ where: { entityId: c.id } })).toBe(0);
+  });
+});
+
+// ───────────── F4 and F2 (review findings): bounded fan-out, isolation, invitation notices ─────────────
+
+/** Collects what a job logs instead of printing it. */
+function captureLog() {
+  const errors: { obj: Record<string, unknown>; msg: string }[] = [];
+  const log: JobLog = { error: (obj, msg) => errors.push({ obj, msg }) };
+  return { log, errors };
+}
+
+let bulk = 0;
+/** `count` users created with one statement. */
+async function people(count: number): Promise<string[]> {
+  const tag = `bulk-${++bulk}-${Date.now().toString(36)}`;
+  const rows = await db.user.createManyAndReturn({
+    data: Array.from({ length: count }, (_, i) => ({
+      email: `${tag}-${i}@example.com`,
+      displayName: `P${i}`,
+      passwordHash: 'x',
+    })),
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}
+
+/** An ACTIVE campaign past its submission deadline with `count` ACTIVE members. */
+async function dueCampaign(title: string, count: number) {
+  const c = await campaign({
+    title,
+    status: 'ACTIVE',
+    startsAt: ago(2 * DAY),
+    submissionDeadlineAt: ago(1000),
+    endsAt: ahead(DAY),
+  });
+  const members = await people(count);
+  await db.campaignMember.createMany({
+    data: members.map((creatorId) => ({
+      campaignId: c.id,
+      creatorId,
+      joinedVia: 'OPEN_JOIN' as const,
+    })),
+  });
+  return { c, members, key: `campaign_ending:${c.id}:v${c.version + 1}` };
+}
+
+const endingNotes = (dedupeKey: string) => db.notification.count({ where: { dedupeKey } });
+const endingEmails = (dedupeKey: string) =>
+  db.outboxEvent.count({
+    where: { topic: 'email.notification', payload: { path: ['dedupeKey'], equals: dedupeKey } },
+  });
+
+/**
+ * A real database failure for one row only: a temporary trigger that raises when a row with the
+ * given value is inserted. `remove()` drops it again.
+ */
+async function fault(table: 'notifications' | 'outbox_events', column: string, value: string) {
+  const name = `test_fault_${++bulk}`;
+  await db.$executeRawUnsafe(`
+    CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.${column} = '${value}' THEN
+        RAISE EXCEPTION 'test fault on ${table} for %', NEW.${column};
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await db.$executeRawUnsafe(
+    `CREATE TRIGGER ${name} BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION ${name}()`,
+  );
+  return {
+    async remove() {
+      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON ${table}`);
+      await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`);
+    },
+  };
+}
+
+describe('campaign-expiration fan-out is set-based and bounded (F4)', () => {
+  beforeAll(async () => {
+    // Earlier tests leave due campaigns behind on purpose (rolled-back closes); settle them.
+    await campaignExpirationJob().runOnce(db, new Date());
+  });
+
+  /** The pre-fix fan-out, measured here: one notify() call (three round trips) per member. */
+  async function perMemberCostMs(sample: number): Promise<number> {
+    const { c, members } = await dueCampaign('Baseline Campaign', sample);
+    // Not due for the job: this campaign only provides members to notify one by one.
+    await db.campaign.update({
+      where: { id: c.id },
+      data: { submissionDeadlineAt: ahead(DAY) },
+    });
+    const notice = submissionsClosedNotice(c, 99);
+    const t0 = performance.now();
+    await db.$transaction(
+      async (tx) => {
+        for (const userId of members) {
+          await notify(tx, { userId, ...notice, data: { campaignId: c.id, slug: c.slug } });
+        }
+      },
+      { timeout: 120_000 },
+    );
+    return (performance.now() - t0) / sample;
+  }
+
+  it('closes a campaign with 5,001 ACTIVE members inside the transaction timeout, far below the per-member cost', async () => {
+    // Before the fix this size could not close at all on the test database: about 1.3 ms per
+    // member, so the 5 s default transaction timeout was hit and the close rolled back.
+    const count = 10 * NOTIFY_BATCH_SIZE + 1;
+    expect(count).toBeGreaterThanOrEqual(2500);
+    const { c, key } = await dueCampaign('Large Campaign', count);
+    const perMember = await perMemberCostMs(200);
+    const { log, errors } = captureLog();
+    const job = campaignExpirationJob({ log });
+
+    const t0 = performance.now();
+    const result = await job.runOnce(db, new Date());
+    const elapsed = performance.now() - t0;
+    process.stdout.write(
+      `[F4] ${count} ACTIVE members closed and notified in ${elapsed.toFixed(0)} ms ` +
+        `(per-member loop measured at ${perMember.toFixed(2)} ms/member, ` +
+        `about ${(perMember * count).toFixed(0)} ms for this campaign)\n`,
+    );
+
+    expect(errors).toEqual([]);
+    expect(result).toEqual({ processed: 1, failed: 0 });
+    expect(await status(c.id)).toBe('SUBMISSIONS_CLOSED');
+    expect(await endingNotes(key)).toBe(count);
+    expect(await endingEmails(key)).toBe(count);
+    // Inside the job's explicit budget, inside the 5 s default the per-member loop ran under,
+    // and well under what one notify() per member costs on this machine.
+    expect(elapsed).toBeLessThan(FAN_OUT_TX.timeout);
+    expect(elapsed).toBeLessThan(5_000);
+    expect(elapsed).toBeLessThan((perMember * count) / 5);
+
+    // A re-run and two concurrent runs add nothing.
+    const again = await job.runOnce(db, new Date());
+    const both = await Promise.all([job.runOnce(db, new Date()), job.runOnce(db, new Date())]);
+    expect([again, ...both]).toEqual(Array(3).fill({ processed: 0, failed: 0 }));
+    expect(await endingNotes(key)).toBe(count);
+    expect(await endingEmails(key)).toBe(count);
+    expect(await db.auditLog.count({ where: { entityId: c.id } })).toBe(1);
+  }, 180_000);
+
+  it('two concurrent runs close and notify a multi-batch campaign exactly once', async () => {
+    const count = NOTIFY_BATCH_SIZE + 1;
+    const { c, members, key } = await dueCampaign('Raced Campaign', count);
+    const job = campaignExpirationJob(captureLog());
+    const now = new Date();
+    const results = await Promise.all([job.runOnce(db, now), job.runOnce(db, now)]);
+    expect(results.map((r) => r.processed).sort()).toEqual([0, 1]);
+    expect(results.map((r) => r.failed)).toEqual([0, 0]);
+    expect(await db.campaign.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({
+      status: 'SUBMISSIONS_CLOSED',
+      version: c.version + 1,
+    });
+    expect(await endingNotes(key)).toBe(count);
+    expect(await endingEmails(key)).toBe(count);
+    const perUser = await db.notification.groupBy({
+      by: ['userId'],
+      where: { userId: { in: members }, type: 'campaign_ending' },
+      _count: true,
+    });
+    expect(perUser).toHaveLength(count);
+    expect(perUser.every((g) => g._count === 1)).toBe(true);
+    expect(await db.auditLog.count({ where: { entityId: c.id } })).toBe(1);
+    expect(
+      await db.outboxEvent.count({
+        where: { aggregateId: c.id, topic: 'campaign.submissions_closed' },
+      }),
+    ).toBe(1);
+  }, 120_000);
+});
+
+describe('campaign-expiration isolates failures (F4)', () => {
+  beforeAll(async () => {
+    await campaignExpirationJob().runOnce(db, new Date());
+  });
+
+  const application = async (campaignId: string) => {
+    const [creatorId] = await people(1);
+    return db.campaignApplication.create({
+      data: {
+        campaignId,
+        creatorId: creatorId!,
+        message: 'Please consider me',
+        expiresAt: ago(1000),
+      },
+    });
+  };
+
+  it('a campaign that fails does not stop later campaigns or application expiry, and closes on the next run once the fault is gone', async () => {
+    // Three due campaigns; the job takes them in id order, so the first one is the one that fails.
+    const made = [
+      await dueCampaign('Due One', 3),
+      await dueCampaign('Due Two', 3),
+      await dueCampaign('Due Three', 3),
+    ].sort((a, b) => (a.c.id < b.c.id ? -1 : 1));
+    const [bad, ...good] = made as [(typeof made)[number], ...typeof made];
+    const open = await campaign({ status: 'ACTIVE', startsAt: ago(DAY), endsAt: ahead(DAY) });
+    const stale = await application(open.id);
+
+    const f = await fault('notifications', 'dedupe_key', bad.key);
+    const { log, errors } = captureLog();
+    const job = campaignExpirationJob({ log });
+    try {
+      // The fault is real: this campaign's own transaction fails and rolls back.
+      await expect(
+        db.$transaction((tx) => closeSubmissionsBySystem(tx, bad.c, 'ACTIVE', 'test')),
+      ).rejects.toThrow(/test fault/);
+
+      const first = await job.runOnce(db, new Date());
+      expect(first).toEqual({ processed: good.length + 1, failed: 1 });
+      // The failed campaign: not transitioned, not recorded, nobody notified.
+      expect(await db.campaign.findUniqueOrThrow({ where: { id: bad.c.id } })).toMatchObject({
+        status: 'ACTIVE',
+        version: bad.c.version,
+      });
+      expect(await db.auditLog.count({ where: { entityId: bad.c.id } })).toBe(0);
+      expect(await db.outboxEvent.count({ where: { aggregateId: bad.c.id } })).toBe(0);
+      expect(await endingNotes(bad.key)).toBe(0);
+      expect(await endingEmails(bad.key)).toBe(0);
+      // Everything after it still ran: the other campaigns and the application expiry.
+      for (const g of good) {
+        expect(await status(g.c.id)).toBe('SUBMISSIONS_CLOSED');
+        expect(await endingNotes(g.key)).toBe(3);
+        expect(await endingEmails(g.key)).toBe(3);
+      }
+      expect(
+        (await db.campaignApplication.findUniqueOrThrow({ where: { id: stale.id } })).status,
+      ).toBe('EXPIRED');
+      // The failure was logged with the campaign it belongs to.
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.obj).toMatchObject({ job: 'campaign-expiration', campaignId: bad.c.id });
+      expect(String((errors[0]!.obj.err as Error).message)).toMatch(/test fault/);
+
+      // Still failing on the next run: retried, and again it blocks nothing.
+      const late = await dueCampaign('Due Later', 2);
+      expect(await job.runOnce(db, new Date())).toEqual({ processed: 1, failed: 1 });
+      expect(await status(late.c.id)).toBe('SUBMISSIONS_CLOSED');
+      expect(await status(bad.c.id)).toBe('ACTIVE');
+      for (const g of good) expect(await endingNotes(g.key)).toBe(3);
+    } finally {
+      await f.remove();
+    }
+
+    // Fault removed: the same campaign closes and notifies each member exactly once.
+    expect(await job.runOnce(db, new Date())).toEqual({ processed: 1, failed: 0 });
+    expect(await db.campaign.findUniqueOrThrow({ where: { id: bad.c.id } })).toMatchObject({
+      status: 'SUBMISSIONS_CLOSED',
+      version: bad.c.version + 1,
+    });
+    expect(await endingNotes(bad.key)).toBe(3);
+    expect(await endingEmails(bad.key)).toBe(3);
+    expect(await db.auditLog.count({ where: { entityId: bad.c.id } })).toBe(1);
+    expect(await job.runOnce(db, new Date())).toEqual({ processed: 0, failed: 0 });
+    expect(await endingNotes(bad.key)).toBe(3);
+  }, 120_000);
+
+  it('an application expiry that fails does not stop the others and is retried', async () => {
+    const open = await campaign({ status: 'ACTIVE', startsAt: ago(DAY), endsAt: ahead(DAY) });
+    const apps = [
+      await application(open.id),
+      await application(open.id),
+      await application(open.id),
+    ].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const [bad, ...good] = apps as [(typeof apps)[number], ...typeof apps];
+    const f = await fault('outbox_events', 'aggregate_id', bad.id);
+    const { log, errors } = captureLog();
+    const job = campaignExpirationJob({ log });
+    const appRow = (id: string) => db.campaignApplication.findUniqueOrThrow({ where: { id } });
+    try {
+      expect(await job.runOnce(db, new Date())).toEqual({ processed: good.length, failed: 1 });
+      expect(await appRow(bad.id)).toMatchObject({ status: 'PENDING', version: bad.version });
+      expect(await db.auditLog.count({ where: { entityId: bad.id } })).toBe(0);
+      for (const g of good) expect((await appRow(g.id)).status).toBe('EXPIRED');
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.obj).toMatchObject({ job: 'campaign-expiration', applicationId: bad.id });
+    } finally {
+      await f.remove();
+    }
+    expect(await job.runOnce(db, new Date())).toEqual({ processed: 1, failed: 0 });
+    expect(await appRow(bad.id)).toMatchObject({ status: 'EXPIRED', version: bad.version + 1 });
+    expect(await db.auditLog.count({ where: { entityId: bad.id } })).toBe(1);
+  });
+});
+
+describe('campaign-scheduling notifies pending assigned invitations (F2, C7)', () => {
+  let tok = 0;
+  type InvStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REVOKED' | 'EXPIRED';
+  const invite = async (
+    campaignId: string,
+    o: { status?: InvStatus; expiresAt?: Date; type?: 'ASSIGNED' | 'LINK' } = {},
+  ) => {
+    const type = o.type ?? 'ASSIGNED';
+    const [creatorId] = await people(1);
+    const inv = await db.campaignInvitation.create({
+      data: {
+        campaignId,
+        type,
+        creatorId: type === 'ASSIGNED' ? creatorId! : null,
+        tokenHash: `f2-${++tok}`.padEnd(64, 'a'),
+        maxUses: type === 'ASSIGNED' ? 1 : null,
+        expiresAt: o.expiresAt ?? ahead(7 * DAY),
+        status: o.status ?? 'PENDING',
+        createdById: userId,
+      },
+    });
+    return { id: inv.id, creatorId: creatorId! };
+  };
+  const scheduledPrivate = async (title: string, startsAt = ago(60_000)) => {
+    const c = await campaign({
+      title,
+      status: 'SCHEDULED',
+      visibility: 'PRIVATE',
+      startsAt,
+      endsAt: ahead(30 * DAY),
+    });
+    await fund(c.id);
+    return c;
+  };
+  const invitationNotes = (creatorId: string) =>
+    db.notification.findMany({ where: { userId: creatorId, type: 'campaign_invitation' } });
+  const invitationEmails = (creatorId: string) =>
+    db.outboxEvent.count({ where: { topic: 'email.notification', aggregateId: creatorId } });
+
+  it('notifies each PENDING, unexpired ASSIGNED invitation exactly once when the campaign goes live', async () => {
+    const c = await scheduledPrivate('Invite Only Launch');
+    const a = await invite(c.id);
+    const b = await invite(c.id);
+    const never = [
+      await invite(c.id, { status: 'REVOKED' }),
+      await invite(c.id, { status: 'EXPIRED' }),
+      await invite(c.id, { status: 'DECLINED' }),
+      await invite(c.id, { status: 'ACCEPTED' }),
+      // Still PENDING in the table, but past expires_at (the expiry job has not run yet).
+      await invite(c.id, { expiresAt: ago(1000) }),
+      await invite(c.id, { type: 'LINK' }),
+    ];
+    // Not live yet: nobody has been told.
+    for (const x of [a, b, ...never]) expect(await invitationNotes(x.creatorId)).toHaveLength(0);
+
+    const job = campaignSchedulingJob(sandboxEnv(), captureLog());
+    const now = new Date();
+    const results = await Promise.all([job.runOnce(db, now), job.runOnce(db, now)]);
+    expect(results.map((r) => r.processed).sort()).toEqual([0, 1]);
+    expect((await job.runOnce(db, new Date())).processed).toBe(0);
+    expect(await status(c.id)).toBe('ACTIVE');
+
+    for (const x of [a, b]) {
+      const rows = await invitationNotes(x.creatorId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        title: 'You are invited to a private campaign',
+        body: 'You were invited to join "Invite Only Launch".',
+        dedupeKey: `campaign_invitation:${x.id}`,
+        deletedAt: null,
+      });
+      expect(rows[0]!.data).toEqual({
+        campaignId: c.id,
+        campaignSlug: c.slug,
+        invitationId: x.id,
+      });
+      expect(await invitationEmails(x.creatorId)).toBe(1);
+    }
+    for (const x of never) {
+      expect(await invitationNotes(x.creatorId)).toHaveLength(0);
+      expect(await invitationEmails(x.creatorId)).toBe(0);
+    }
+    // The activation itself is recorded once, as before.
+    expect(await db.auditLog.count({ where: { entityId: c.id } })).toBe(1);
+    expect(
+      await db.outboxEvent.count({ where: { aggregateId: c.id, topic: 'campaign.active' } }),
+    ).toBe(1);
+  });
+
+  it('notifies nobody while the campaign stays SCHEDULED (future start or no funding)', async () => {
+    const future = await scheduledPrivate('Future Launch', ahead(DAY));
+    const unfunded = await campaign({
+      status: 'SCHEDULED',
+      visibility: 'PRIVATE',
+      startsAt: ago(1000),
+      endsAt: ahead(DAY),
+    });
+    const x = await invite(future.id);
+    const y = await invite(unfunded.id);
+    await campaignSchedulingJob(sandboxEnv(), captureLog()).runOnce(db, new Date());
+    expect(await status(future.id)).toBe('SCHEDULED');
+    expect(await status(unfunded.id)).toBe('SCHEDULED');
+    expect(await invitationNotes(x.creatorId)).toHaveLength(0);
+    expect(await invitationNotes(y.creatorId)).toHaveLength(0);
+  });
+
+  it('an activation that fails leaves that campaign SCHEDULED and un-notified, and does not stop the others', async () => {
+    const made = [await scheduledPrivate('Launch One'), await scheduledPrivate('Launch Two')].sort(
+      (p, q) => (p.id < q.id ? -1 : 1),
+    );
+    const [bad, good] = made as [(typeof made)[number], (typeof made)[number]];
+    const badInvite = await invite(bad.id);
+    const goodInvite = await invite(good.id);
+    const f = await fault('notifications', 'dedupe_key', `campaign_invitation:${badInvite.id}`);
+    const { log, errors } = captureLog();
+    const job = campaignSchedulingJob(sandboxEnv(), { log });
+    try {
+      expect(await job.runOnce(db, new Date())).toEqual({ processed: 1, failed: 1 });
+      expect(await db.campaign.findUniqueOrThrow({ where: { id: bad.id } })).toMatchObject({
+        status: 'SCHEDULED',
+        version: bad.version,
+      });
+      expect(await db.auditLog.count({ where: { entityId: bad.id } })).toBe(0);
+      expect(await invitationNotes(badInvite.creatorId)).toHaveLength(0);
+      expect(await status(good.id)).toBe('ACTIVE');
+      expect(await invitationNotes(goodInvite.creatorId)).toHaveLength(1);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.obj).toMatchObject({ job: 'campaign-scheduling', campaignId: bad.id });
+    } finally {
+      await f.remove();
+    }
+    expect(await job.runOnce(db, new Date())).toEqual({ processed: 1, failed: 0 });
+    expect(await status(bad.id)).toBe('ACTIVE');
+    expect(await invitationNotes(badInvite.creatorId)).toHaveLength(1);
+    expect(await invitationNotes(goodInvite.creatorId)).toHaveLength(1);
   });
 });

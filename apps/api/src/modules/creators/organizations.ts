@@ -1,4 +1,4 @@
-import { brandFeedActors, PLATFORM_TEAM_NAME } from '../../lib/actors';
+import { brandFeedRows, PLATFORM_TEAM_NAME } from '../../lib/actors';
 import type { Request } from 'express';
 import type { BrandDto, createBrandSchema, updateBrandSchema } from '@clipx/contracts';
 import type { Prisma, Tx } from '@clipx/database';
@@ -157,7 +157,8 @@ export async function updateBrand(
  * Audit rows of this organization, newest first. Snapshots (before/after/metadata) only for
  * the organization's own owners/admins (members holding org:update); IP and user agent never.
  * A delegated agency sees campaign work only (D-031), never member or settings events.
- * Actor names follow lib/actors.ts brandFeedActors (never a creator's private account name).
+ * Actor names and snapshot contents follow lib/actors.ts brandFeedRows (never a creator's
+ * private account name, never a platform staff member's user id).
  */
 export async function listActivity(
   ctx: AppContext,
@@ -183,10 +184,15 @@ export async function listActivity(
   });
   const { page, meta } = pageOf(rows, limit);
   // D-032 F2/F3, D-036 R-2/P-4: staff as "Platform team", creators by public profile name.
-  const actorOf = await brandFeedActors(ctx.db, access.organizationId, page);
+  // Snapshots never carry a staff user id: metadata.initiatedByUserId (P-6) is returned as
+  // metadata.initiatedBy, resolved by the same rules.
+  const viewOf = await brandFeedRows(ctx.db, access.organizationId, page, {
+    snapshots: showSnapshots,
+  });
   return {
     items: page.map((r) => {
-      const a = actorOf(r);
+      const view = viewOf(r);
+      const a = view.actor;
       return {
         id: r.id,
         action: r.action,
@@ -200,7 +206,9 @@ export async function listActivity(
               ? { userId: null, displayName: PLATFORM_TEAM_NAME }
               : { userId: a.userId, displayName: a.displayName },
         createdAt: iso(r.createdAt),
-        ...(showSnapshots ? { before: r.before, after: r.after, metadata: r.metadata } : {}),
+        ...(showSnapshots
+          ? { before: view.before, after: view.after, metadata: view.metadata }
+          : {}),
       };
     }),
     meta,

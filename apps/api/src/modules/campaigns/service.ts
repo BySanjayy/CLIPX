@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   ENABLED_PLATFORMS,
   EDITABLE_STATUSES,
+  JOINABLE_STATUSES,
   SUSPENDABLE_STATUSES,
   canTransition,
   type CampaignDraftPatch,
@@ -17,7 +18,7 @@ import type {
   PrismaClient,
   Tx,
 } from '@clipx/database';
-import { isFlagEnabled } from '@clipx/database';
+import { isFlagEnabled, notifyPendingCampaignInvitations } from '@clipx/database';
 import { fundingGateFor, type FundingGate } from '@clipx/integrations';
 import type { AppContext } from '../../context';
 import { audit, outbox, type AuditInput } from '../../lib/audit';
@@ -239,7 +240,21 @@ export async function applyTransition(
     actorUserId: sys ? null : actor.userId,
     ...(sys ? { initiatedByUserId: sys.initiatedByUserId } : {}),
   });
+  await announceInvitationsIfJoinable(tx, c, t.to);
   return { from, to: t.to, version };
+}
+
+/**
+ * F2: assigned invitations are announced when they can be used. A creator can open a private
+ * campaign, and finds its invitation under GET /creators/me/invitations, only once the campaign
+ * is joinable, so an invitation created earlier is recorded without notifying. Every transition
+ * into a joinable state calls this in its own transaction: C9 resume and C18 reinstate here, C7
+ * activation in the worker (publish only reaches SCHEDULED; apps/worker campaign-scheduling
+ * runs the same helper). Each invitation is announced once however often the campaign
+ * re-enters the state (dedupe key `campaign_invitation:<invitationId>`).
+ */
+async function announceInvitationsIfJoinable(tx: Tx, c: Campaign, to: CampaignStatus) {
+  if (JOINABLE_STATUSES.includes(to)) await notifyPendingCampaignInvitations(tx, c);
 }
 
 // ───────────── campaign invitation events (R-7, STATE_MACHINES §0) ─────────────
@@ -275,7 +290,11 @@ async function reload(tx: Tx, id: string): Promise<Campaign> {
   return c;
 }
 
-/** Notify every ACTIVE creator member of the campaign (dedupe per event; shared with the worker). */
+/**
+ * Notify every ACTIVE creator member of the campaign (dedupe per event; shared with the worker).
+ * Set-based and bounded (F4): one statement per NOTIFY_BATCH_SIZE members, in the caller's
+ * transaction.
+ */
 async function notifyMembers(
   tx: Tx,
   c: Campaign,
@@ -1307,6 +1326,8 @@ export async function adminDecision(
       version: result.version,
       actorUserId: actor.userId,
     });
+    // C18 does not go through applyTransition; it can return the campaign to a joinable state.
+    await announceInvitationsIfJoinable(tx, c, back);
     title = 'Campaign reinstated';
     body = `"${c.title}" was reinstated.`;
   }

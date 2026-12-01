@@ -36,8 +36,9 @@ let stopping = false;
 // Database-polled jobs (D-024). Phase 2 domain jobs register here.
 const scheduler = new PollingScheduler([
   outboxRetentionJob,
-  campaignSchedulingJob(env),
-  campaignExpirationJob(),
+  // Failures a job survives (one campaign or application) are logged here and retried next run.
+  campaignSchedulingJob(env, { log: logger }),
+  campaignExpirationJob({ log: logger }),
   campaignInvitationExpiryJob(),
 ]);
 

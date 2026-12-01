@@ -7,6 +7,7 @@ import {
   CAMPAIGN_INVITATION_DEFAULT_DAYS,
   CAMPAIGN_INVITATION_MAX_DAYS,
   CAMPAIGN_INVITATION_STATUSES,
+  JOINABLE_STATUSES,
   type CampaignInvitationDto,
 } from '@clipx/contracts';
 import {
@@ -94,6 +95,9 @@ export function InvitationsTab({ campaign }: { campaign: CampaignDetail }) {
   });
 
   const canInvite = INVITABLE.has(campaign.status);
+  // A creator can open a private campaign only once it is live, so the API notifies them of an
+  // invitation then (at once when the campaign is already live).
+  const live = JOINABLE_STATUSES.includes(campaign.status);
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,7 +129,14 @@ export function InvitationsTab({ campaign }: { campaign: CampaignDetail }) {
         body,
       });
       if (inv.token) setLink(campaignInviteUrl(inv.token));
-      else setCreated(`Invitation sent to @${inv.creator?.handle ?? h}.`);
+      else {
+        const who = `@${inv.creator?.handle ?? h}`;
+        setCreated(
+          live
+            ? `Invitation sent to ${who}.`
+            : `Invitation saved for ${who}. They are notified when the campaign is live.`,
+        );
+      }
       setHandle('');
       setMaxUses('');
       setPage(firstPage);
@@ -190,7 +201,11 @@ export function InvitationsTab({ campaign }: { campaign: CampaignDetail }) {
                   id="invite-handle"
                   label="Creator username"
                   error={fieldErrors.creatorHandle}
-                  hint="The creator gets a notification."
+                  hint={
+                    live
+                      ? 'This campaign is live, so the creator is notified straight away.'
+                      : 'The creator is notified when the campaign is live, not before.'
+                  }
                 >
                   {(p) => (
                     <Input
@@ -226,7 +241,11 @@ export function InvitationsTab({ campaign }: { campaign: CampaignDetail }) {
                 id="invite-days"
                 label="Expires after (days)"
                 error={fieldErrors.expiresInDays}
-                hint={`1 to ${CAMPAIGN_INVITATION_MAX_DAYS} days.`}
+                hint={
+                  live
+                    ? `1 to ${CAMPAIGN_INVITATION_MAX_DAYS} days.`
+                    : `1 to ${CAMPAIGN_INVITATION_MAX_DAYS} days, counted from today, not from the day the campaign goes live.`
+                }
               >
                 {(p) => (
                   <Input

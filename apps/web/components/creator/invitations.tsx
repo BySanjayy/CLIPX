@@ -62,9 +62,9 @@ export function MyInvitations() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">Invitations</h1>
         <p className="mt-1 text-sm text-fg-secondary">
-          Brands can invite you to private campaigns that are not listed in Discover. Open a
-          campaign to read its rules, then accept the invitation to join. Campaigns you have joined
-          are under{' '}
+          Brands can invite you to private campaigns that are not listed in Discover. An invitation
+          appears here once its campaign is live. Open a campaign to read its rules, then accept the
+          invitation to join. Campaigns you have joined are under{' '}
           <Link
             href="/creator/campaigns"
             className="font-medium text-primary-ink underline underline-offset-4"
@@ -99,7 +99,7 @@ export function MyInvitations() {
       {!list.isLoading && !list.error && rows.length === 0 && (
         <EmptyState
           title="No invitations"
-          description="When a brand invites you to a private campaign, it appears here and in your notifications."
+          description="When a brand invites you to a private campaign, the invitation appears here and in your notifications once the campaign is live."
           action={
             <Button asChild className="h-11">
               <Link href="/creator/discover">Discover campaigns</Link>

@@ -8,22 +8,25 @@ import {
   type CreatorInvitationDto,
   type PageMeta,
 } from '@clipx/contracts';
-import type { CampaignInvitationModel } from '@clipx/database';
+import { notifyPendingCampaignInvitations, type CampaignInvitationModel } from '@clipx/database';
 import { newOpaqueToken, sha256Hex } from '@clipx/utilities';
 import type { AppContext } from '../../context';
 import { audit } from '../../lib/audit';
 import { AppError, iso } from '../../lib/http';
-import { notify } from '../../lib/notify';
 import { requireCampaignOrgPermission } from '../campaigns/access';
 import { invitationOutbox, invitationTopic, systemAudit } from '../campaigns/service';
 import { buildCards } from './discovery';
 import { loadCreatorContext } from './eligibility';
-import { idCursorArgs, idPage, isUniqueViolation } from './shared';
+import { idCursorArgs, idPage, isUniqueViolation, lockCampaign } from './shared';
 
 /** D-030 abuse caps, applied to campaign invitations as well (chosen). */
 export const CAMPAIGN_INVITE_CAPS = { perInviterPerHour: 20, perCampaignPerDay: 100 } as const;
 
-/** Invitations can be prepared before launch and used while the campaign runs. */
+/**
+ * Invitations can be prepared before launch and used while the campaign runs. An ASSIGNED
+ * invitation is announced to its creator only when the campaign is joinable (F2): at creation
+ * if it already is, otherwise by the transition that makes it so.
+ */
 const INVITABLE_STATUSES: readonly CampaignStatus[] = [
   'DRAFT',
   'PENDING_REVIEW',
@@ -33,6 +36,15 @@ const INVITABLE_STATUSES: readonly CampaignStatus[] = [
   'ACTIVE',
   'PAUSED',
 ];
+
+function assertInvitable(campaign: { visibility: string; status: CampaignStatus }) {
+  if (campaign.visibility !== 'PRIVATE') {
+    throw new AppError('CONFLICT', 'Invitations are only used for private campaigns.');
+  }
+  if (!INVITABLE_STATUSES.includes(campaign.status)) {
+    throw new AppError('CAMPAIGN_NOT_ACTIVE', 'This campaign can no longer take invitations.');
+  }
+}
 
 /** Report PENDING rows past their expiry as EXPIRED (the expiry job may not have run yet). */
 const effectiveStatus = (i: CampaignInvitationModel, now: Date): CampaignInvitationStatus =>
@@ -60,6 +72,11 @@ function invitationDto(
  * POST /campaigns/:id/invitations (MS §17 private campaigns). Only the SHA-256 of the token
  * is stored. A LINK token is returned once in this response; an ASSIGNED invitation is bound
  * to one creator account, so its token is never revealed (the creator accepts by joining).
+ *
+ * F2: the creator of an ASSIGNED invitation is notified here only if the campaign is joinable
+ * (ACTIVE). In any other invitable state the invitation is recorded and nobody is told: the
+ * creator could not open the campaign, and GET /creators/me/invitations would not list it. The
+ * transition that makes the campaign joinable sends the notice (C7, C9, C18).
  */
 export async function createInvitation(
   ctx: AppContext,
@@ -73,12 +90,7 @@ export async function createInvitation(
     campaignId,
     'campaign:invitations:manage',
   );
-  if (campaign.visibility !== 'PRIVATE') {
-    throw new AppError('CONFLICT', 'Invitations are only used for private campaigns.');
-  }
-  if (!INVITABLE_STATUSES.includes(campaign.status)) {
-    throw new AppError('CAMPAIGN_NOT_ACTIVE', 'This campaign can no longer take invitations.');
-  }
+  assertInvitable(campaign);
   const now = Date.now();
   const [byInviter, byCampaign] = await Promise.all([
     ctx.db.campaignInvitation.count({
@@ -128,6 +140,16 @@ export async function createInvitation(
 
   const token = newOpaqueToken();
   const inv = await ctx.db.$transaction(async (tx) => {
+    // The campaign row stays locked until commit, so "is it live?" cannot change between this
+    // insert and the notice below: a transition to ACTIVE either committed before (the fresh row
+    // says so and the creator is notified here) or waits and then finds this invitation.
+    await lockCampaign(tx, campaignId);
+    const live = await tx.campaign.findFirst({
+      where: { id: campaignId, deletedAt: null },
+      select: { status: true, visibility: true, slug: true, title: true },
+    });
+    if (!live) throw new AppError('NOT_FOUND');
+    assertInvitable(live);
     let created: CampaignInvitationModel;
     if (creatorId) {
       // A stale PENDING row would block the one-pending-per-creator index. Expiring it is the
@@ -204,14 +226,13 @@ export async function createInvitation(
       expiresAt: iso(created.expiresAt),
     });
     if (creatorId) {
-      await notify(tx, {
-        userId: creatorId,
-        type: 'campaign_invitation',
-        title: 'You are invited to a private campaign',
-        body: `You were invited to join "${campaign.title}".`,
-        data: { campaignId, campaignSlug: campaign.slug, invitationId: created.id },
-        dedupeKey: `campaign_invitation:${created.id}`,
-      });
+      // Notifies only when the campaign is joinable right now (the statement checks the locked
+      // campaign row); otherwise this invitation waits for the campaign to go live.
+      await notifyPendingCampaignInvitations(
+        tx,
+        { id: campaignId, slug: live.slug, title: live.title },
+        { invitationId: created.id },
+      );
     }
     return created;
   });

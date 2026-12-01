@@ -1,4 +1,4 @@
-import { brandFeedActors, PLATFORM_TEAM_NAME } from '../../lib/actors';
+import { brandFeedRows, PLATFORM_TEAM_NAME } from '../../lib/actors';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
@@ -9,7 +9,7 @@ import {
   transitionSchema,
   type OrgPermission,
 } from '@clipx/contracts';
-import type { CampaignModel, Tx } from '@clipx/database';
+import { FAN_OUT_TX, type CampaignModel, type Tx } from '@clipx/database';
 import type { AppContext } from '../../context';
 import { audit } from '../../lib/audit';
 import { fundingGate, requireCapability } from '../../lib/capabilities';
@@ -174,7 +174,8 @@ export function campaignRoutes(ctx: AppContext): Router {
           await run(tx, req, campaign, body);
           return { status: 200, body: await orgDetail(ctx, tx, id, org) };
         },
-        { required: false },
+        // Pause, resume and close notify members or invitees in batches (D-039 F2, F4).
+        { required: false, tx: FAN_OUT_TX },
       );
       sendResult(req, res, result);
     });
@@ -434,13 +435,18 @@ export function campaignRoutes(ctx: AppContext): Router {
     const page = rows.slice(0, limit);
     // Same identities as the organization feed (lib/actors.ts): staff as "Platform team" (no
     // id), also for past admin rows of former staff; creators by public profile name only.
-    const actorOf = await brandFeedActors(ctx.db, campaign.organizationId, page);
+    // Snapshots never carry a staff user id: metadata.initiatedByUserId (P-6) is returned as
+    // metadata.initiatedBy, resolved by the same rules.
+    const viewOf = await brandFeedRows(ctx.db, campaign.organizationId, page, {
+      snapshots: showSnapshots,
+    });
     send(
       req,
       res,
       200,
       page.map((a) => {
-        const who = actorOf(a);
+        const view = viewOf(a);
+        const who = view.actor;
         return {
           id: a.id,
           action: a.action,
@@ -450,9 +456,9 @@ export function campaignRoutes(ctx: AppContext): Router {
               : who.kind === 'staff'
                 ? { userId: null, displayName: PLATFORM_TEAM_NAME, type: 'staff' }
                 : { userId: who.userId, displayName: who.displayName, type: a.actorType },
-          before: showSnapshots ? a.before : null,
-          after: showSnapshots ? a.after : null,
-          metadata: showSnapshots ? a.metadata : null,
+          before: view.before,
+          after: view.after,
+          metadata: view.metadata,
           createdAt: iso(a.createdAt),
         };
       }),

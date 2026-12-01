@@ -23,7 +23,11 @@ export async function withIdempotency<T>(
   ctx: AppContext,
   req: Request,
   operation: (tx: Tx) => Promise<{ status: number; body: T }>,
-  opts: { required: boolean } = { required: true },
+  opts: {
+    required: boolean;
+    /** Transaction limits for operations that fan out to many rows (default: Prisma's 5 s). */
+    tx?: { maxWait?: number; timeout?: number };
+  } = { required: true },
 ): Promise<IdempotentResult<T>> {
   const key = req.get('idempotency-key');
   if (!key) {
@@ -36,7 +40,7 @@ export async function withIdempotency<T>(
         },
       );
     }
-    const r = await ctx.db.$transaction((tx) => operation(tx));
+    const r = await ctx.db.$transaction((tx) => operation(tx), opts.tx);
     return { ...r, replayed: false };
   }
   if (!KEY_RE.test(key)) {
@@ -73,7 +77,7 @@ export async function withIdempotency<T>(
         },
       });
       return r;
-    });
+    }, opts.tx);
     return { ...result, replayed: false };
   } catch (e) {
     // A concurrent request with the same key won the race: replay its stored result.

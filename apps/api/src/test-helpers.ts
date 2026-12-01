@@ -7,7 +7,11 @@ import { pino } from 'pino';
 import { loadServerEnv } from '@clipx/config';
 import type { FeatureFlagKey } from '@clipx/config/flags';
 import { createPrismaClient, syncRbacCatalog, type PrismaClient } from '@clipx/database';
-import { startTestDatabase, type TestDatabase } from '@clipx/database/testing';
+import {
+  startTestDatabase,
+  type TestDatabase,
+  type TestDatabaseOptions,
+} from '@clipx/database/testing';
 import { createApp } from './app';
 
 export const PASSWORD = 'correct horse battery staple';
@@ -35,8 +39,15 @@ export interface TestClient {
   del(url: string, body?: object): request.Test;
 }
 
-export async function setupApi(extraEnv: Record<string, string> = {}): Promise<ApiHarness> {
-  const tdb: TestDatabase = await startTestDatabase();
+/**
+ * `database` configures the throwaway database (e.g. `{ timeZone: 'Asia/Kolkata' }` to run the
+ * API against a database whose default TimeZone is not UTC); omitted: unchanged defaults.
+ */
+export async function setupApi(
+  extraEnv: Record<string, string> = {},
+  database: TestDatabaseOptions = {},
+): Promise<ApiHarness> {
+  const tdb: TestDatabase = await startTestDatabase(database);
   const db = createPrismaClient(tdb.url);
   await syncRbacCatalog(db);
   const envSource: Record<string, string> = {
